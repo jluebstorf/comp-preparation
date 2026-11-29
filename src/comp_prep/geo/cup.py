@@ -1,0 +1,168 @@
+"""Read a SeeYou waypoint file (.cup): turnpoints and landable fields.
+
+Columns are found by the header names, so both the old (``rwlen,freq,desc``) and the newer
+(``rwwidth``, ``userdata``, ``pics``) layouts work. A line that cannot be read is reported with its
+line number and reason; nothing is guessed.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+MAX_FILE_BYTES = 5_000_000
+FEET_M = 0.3048
+NAUTICAL_MILE_M = 1852.0
+STATUTE_MILE_M = 1609.344
+
+# SeeYou "style" codes. Landable = 2, 3, 4, 5.
+STYLE_KIND = {
+    2: "airfield (grass)",
+    3: "outlanding field",
+    4: "gliding site",
+    5: "airfield (paved)",
+}
+LANDABLE_STYLES = frozenset(STYLE_KIND)
+_REQUIRED = ("name", "code", "lat", "lon", "elev", "style")
+_TASKS_MARKER = "-----related tasks-----"
+_COORD = re.compile(r"^(\d{2,3})(\d{2}\.\d+)([NSEW])$")
+_LENGTH = re.compile(r"^(\d+(?:\.\d+)?)\s*(m|ft|nm|ml)?$", re.IGNORECASE)
+_PHONE = re.compile(r"\+?\d[\d -]{6,}\d")
+
+
+class CupError(ValueError):
+    """The file as a whole cannot be read."""
+
+
+@dataclass(frozen=True)
+class Waypoint:
+    line: int
+    name: str
+    code: str
+    lat_deg: float
+    lon_deg: float
+    elevation_m: float | None
+    style: int
+    runway_dir_deg: int | None
+    runway_length_m: float | None
+    frequency: str
+    description: str
+
+    @property
+    def landable(self) -> bool:
+        return self.style in LANDABLE_STYLES
+
+    @property
+    def kind(self) -> str:
+        return STYLE_KIND.get(self.style, "turnpoint")
+
+    @property
+    def phones(self) -> list[str]:
+        """Phone numbers written in the description (at least 8 digits)."""
+        found = [m.group(0).strip() for m in _PHONE.finditer(self.description)]
+        return [p for p in found if sum(ch.isdigit() for ch in p) >= 8]
+
+
+@dataclass(frozen=True)
+class CupFile:
+    waypoints: list[Waypoint]
+    problems: list[tuple[int, str]]  # (line number, reason)
+
+
+def parse_coordinate(text: str, axis: str) -> float:
+    """``4225.782N`` / ``01250.934E`` → decimal degrees (south and west negative)."""
+    match = _COORD.match(text.strip())
+    hemispheres = "NS" if axis == "lat" else "EW"
+    if not match or match.group(3) not in hemispheres:
+        raise ValueError(f"{axis} '{text}' is not in the form DDMM.mmmN / DDDMM.mmmE")
+    degrees, minutes = int(match.group(1)), float(match.group(2))
+    limit = 90 if axis == "lat" else 180
+    if (axis == "lat" and len(match.group(1)) != 2) or (axis == "lon" and len(match.group(1)) != 3):
+        raise ValueError(f"{axis} '{text}' has the wrong number of degree digits")
+    if minutes >= 60 or degrees + minutes / 60 > limit:
+        raise ValueError(f"{axis} '{text}' is out of range")
+    value = degrees + minutes / 60
+    return -value if match.group(3) in "SW" else value
+
+
+def parse_length_m(text: str, default_unit: str = "m") -> float | None:
+    """``391.0m`` / ``1200ft`` / ``0.3nm`` → metres; empty → None."""
+    text = text.strip()
+    if not text:
+        return None
+    match = _LENGTH.match(text)
+    if not match:
+        raise ValueError(f"'{text}' is not a length (expected e.g. 391.0m or 1200ft)")
+    value = float(match.group(1))
+    unit = (match.group(2) or default_unit).lower()
+    factor = {"m": 1.0, "ft": FEET_M, "nm": NAUTICAL_MILE_M, "ml": STATUTE_MILE_M}[unit]
+    return value * factor
+
+
+def read_cup(path: Path) -> CupFile:
+    size = path.stat().st_size
+    if size > MAX_FILE_BYTES:
+        raise CupError(f"{path.name} is {size} bytes; more than {MAX_FILE_BYTES} is not expected")
+    text = path.read_bytes().decode("utf-8-sig", errors="replace")
+    return parse_cup(text)
+
+
+def parse_cup(text: str) -> CupFile:
+    rows = list(csv.reader(io.StringIO(text)))
+    if not rows:
+        raise CupError("the waypoint file is empty")
+    header = [h.strip().lower() for h in rows[0]]
+    missing = [col for col in _REQUIRED if col not in header]
+    if missing:
+        raise CupError(f"the header line has no column(s) {', '.join(missing)}")
+    col = {name: header.index(name) for name in header}
+    waypoints: list[Waypoint] = []
+    problems: list[tuple[int, str]] = []
+    for number, row in enumerate(rows[1:], start=2):
+        if not row or all(not cell.strip() for cell in row):
+            continue
+        if row[0].strip().lower() == _TASKS_MARKER:
+            break
+        try:
+            waypoints.append(_waypoint(number, row, col))
+        except (ValueError, IndexError) as error:
+            problems.append((number, str(error) or "line has too few columns"))
+    return CupFile(waypoints, problems)
+
+
+def _cell(row: list[str], col: dict[str, int], name: str) -> str:
+    index = col.get(name)
+    if index is None or index >= len(row):
+        return ""
+    return row[index].strip()
+
+
+def _waypoint(number: int, row: list[str], col: dict[str, int]) -> Waypoint:
+    if len(row) < len(_REQUIRED):
+        raise ValueError("line has too few columns")
+    name = _cell(row, col, "name")
+    if not name:
+        raise ValueError("no name")
+    style_text = _cell(row, col, "style") or "0"
+    if not style_text.isdigit():
+        raise ValueError(f"style '{style_text}' is not a number")
+    rwdir_text = _cell(row, col, "rwdir")
+    if rwdir_text and not (rwdir_text.isdigit() and int(rwdir_text) <= 360):
+        raise ValueError(f"runway direction '{rwdir_text}' is not 0-360")
+    runway_length = parse_length_m(_cell(row, col, "rwlen"))
+    return Waypoint(
+        line=number,
+        name=name,
+        code=_cell(row, col, "code"),
+        lat_deg=parse_coordinate(_cell(row, col, "lat"), "lat"),
+        lon_deg=parse_coordinate(_cell(row, col, "lon"), "lon"),
+        elevation_m=parse_length_m(_cell(row, col, "elev")),
+        style=int(style_text),
+        runway_dir_deg=int(rwdir_text) if rwdir_text else None,
+        runway_length_m=runway_length if runway_length else None,
+        frequency=_cell(row, col, "freq"),
+        description=_cell(row, col, "desc"),
+    )

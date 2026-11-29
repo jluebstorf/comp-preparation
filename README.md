@@ -179,6 +179,23 @@ climbs and glides and estimates the day's wind and climb tops; results go to
 `data/flights/flights.duckdb`. To check the numbers against SeeYou for flights you know:
 `uv run comp-prep flights --compare 68F_TM.igc 68F_MS.igc`, then open `data/flights/compare.html`.
 
+### Terrain, airspace and landable fields (spec 003)
+Run `uv run comp-prep geo`. It reads the newest organisers' waypoint file (.cup) and airspace file
+from `data/inbox/*/downloads/`, downloads the Copernicus terrain tiles once (about 1.3 GB into
+`data/terrain/`; later runs work offline, or force that with `--offline`), checks every point and
+writes `data/geo/geo.duckdb` plus a list of suspicious fields in `data/geo/suspicious-fields.html`
+(and `.csv`).
+
+Your list of checked landable fields is `landables/checked.csv` (committed; open it in Numbers or
+Excel). Every field starts as `checked = no`. After you have checked a field yourself, set
+`checked` to `yes`, add the date in `checked_on` and anything you found in `notes`, save, and run
+`comp-prep geo` again. Only fields marked `yes` without a blocking finding (impossible position,
+duplicate, unknown terrain height) are ever used for safety heights. If the organisers later move
+a field by more than 100 m or change its elevation by more than 20 m, it goes back to `re-check`.
+
+Terrain: Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
+2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
 ### Test
 `scripts/verify` runs everything: format, lint, type check, tests (coverage ≥ 85%) and the
 dependency audit.
@@ -195,3 +212,5 @@ the LX9070.
 
 ### Guardrails
 - `tests/guardrails/test_no_flight_data_in_git.py`: no flight logs or pilot data in git.
+- `tests/guardrails/test_landables_only_via_safety_function.py`: landable fields reach safety
+  calculations only through the one function that keeps unchecked fields out (ADR-0008).

@@ -6,6 +6,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 ## [Unreleased]
 
 ### Added
+- `comp-prep geo`: loads the Copernicus terrain, the organisers' airspace and the organisers'
+  turnpoints and landable fields into a local database, lists suspicious fields (impossible
+  position, duplicate, stated elevation off the terrain, warning words, missing runway data) and
+  keeps your list of checked fields in `landables/checked.csv`. Only fields you have checked are
+  ever used for safety heights (spec 003, ADR-0008).
 - `comp-prep flights`: splits every matched flight log into climbs and glides, estimates the
   day's wind and climb tops from the flights, flags uncertain altitudes and engine use, and
   writes a page to check the numbers against SeeYou (spec 002).
