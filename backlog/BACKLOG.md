@@ -11,15 +11,14 @@ top", or "what's next?", or edit this file directly on GitHub.
 ## Next
 <!-- Ranked: the top item is built next. -->
 <!-- Proposed MVP (plan Phases 0–3 + 5); waiting for the PO to confirm the cut. -->
-- [ ] B-003 · Import IGC files downloaded manually by the PO (match to catalogue, list missing ones) · M · value: high · risk: privacy · ADR-0006 · note: also request flight logs of DNS rows that flew (e.g. start voided by an airspace violation, then outlanded) for the safety/outlanding analysis, kept out of result statistics
-- [ ] B-004 · Load terrain, airfields, airspace and landables (with "verified by PO" flag) · M · value: high · risk: reliability (safety)
+- [ ] B-004 · Load terrain, airfields, airspace and landables (with "verified by PO" flag) · M · value: high · risk: reliability (safety) · PO answers 2026-11-29 (start with spec 003): (1) terrain = Copernicus DEM GLO-30 for the competition area, kept in data/ only, download host allowed in the cloud environment; (2) airspace = organisers' file (Rieti26-AS in data/inbox/*/downloads) as reference, public database later as cross-check; (3) landables from the organisers' .cup (airfields + outlanding fields), every field starts "not checked", PO marks checked in a list file in the repo (checked yes/no + notes), unchecked fields never used for safety heights; (4) automatic plausibility checks: impossible positions (e.g. "P AliTuscia" at 1 E), duplicates (LAVELLO twice), stated vs terrain elevation >50 m, warning words ("VERY SHORT", "LAST RESORT", "generic area"); (5) done = one command loads all into a local database, prints a summary and writes a list of suspicious fields; map comes with B-015
 - [ ] B-006 · Safety-height section cards for 5–10 key crossings (min safe / fast / top of band) · L · value: high · risk: reliability (safety) · first: ADR on altitude reference (GPS height vs terrain for observed clearance; instrument/QNH terms for heights shown to the pilot; no warm-air credit; uncertainty budget) — see spec 002 findings
 - [ ] B-007 · Export cockpit files for the flight computer (landables, decision points, danger zones) · M · value: high · risk: reliability (safety)
 
 ## Later
 <!-- Wanted, but not soon. -->
 - [ ] B-008 · Hotspot map by time of day and wind direction · M · value: high
-- [ ] B-009 · Danger layer: outlanding/low-save clusters, lee areas, firefighting zones, airspace · M · value: high · risk: reliability (safety)
+- [ ] B-009 · Danger layer: outlanding/low-save clusters, lee areas, firefighting zones, airspace · M · value: high · risk: reliability (safety) · include flights of DNS rows that flew (e.g. start voided by an airspace violation, then outlanded)
 - [ ] B-010 · Day-type classification + historical weather (ERA5, soundings, METARs, from flights) · L · value: high
 - [ ] B-011 · "Days like tomorrow" analog search from a forecast · M · value: high
 - [ ] B-012 · Task-setting patterns (turnpoints, areas, lengths, AAT vs racing, by weather) · M · value: medium
@@ -49,6 +48,7 @@ top", or "what's next?", or edit this file directly on GitHub.
 
 ## Done
 <!-- Most recent first: - [x] B-NNN · Title · shipped YYYY-MM-DD · spec: docs/specs/NNN-... -->
+- [x] B-003 · Import flight logs · done 2026-11-29 as part of B-002/B-005 (matching + processing); DNS rows that flew go to the outlanding analysis (B-009)
 - [x] B-005 · Flight processing: climbs, glides, day wind and climb tops · shipped 2026-11-29 · spec: docs/specs/002-flight-processing.md
 - [x] B-002 · Catalogue Rieti comps/days/flights from saved SoaringSpot pages · shipped 2026-11-29 · spec: docs/specs/001-competition-catalogue.md
 - [x] B-001 · Project skeleton + quality gate · shipped 2026-11-29
