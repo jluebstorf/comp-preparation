@@ -1,7 +1,7 @@
 # Spec 001 · Competition catalogue from saved SoaringSpot pages
 
 - **Backlog item**: B-002
-- **Status**: Draft (2026-11-29), waiting for PO confirmation
+- **Status**: Confirmed by PO (2026-11-29)
 - **Size**: M
 
 ## Summary (plain language)
@@ -12,8 +12,24 @@ task day and flight, with glider, handicap, result and the link to each flight l
 produces a checklist of the daily pages that still need saving. Nothing is fetched from the
 internet, and nothing with pilot names goes into git.
 
-Start: CIM and CCR 2025 and 2026 (PO's choice, closest to how 2027 tasks will be set). More years
-can be added at any time by saving more pages.
+Start: CIM and CCR 2025 and 2026 (PO's choice, closest to how 2027 tasks will be set), 15 m
+gliders first. More years can be added at any time by saving more pages and running the command
+again.
+
+## Where the PO puts the files
+One folder per competition, under `data/inbox/` (git-ignored, so these folders exist only on the
+computer, never on GitHub; the command creates them on first run):
+
+```
+data/inbox/
+  cim-2026/
+    pages/       saved SoaringSpot pages (results overview, pilots, daily results), any file names
+    igc/         flight logs downloaded from the daily results pages, any file names
+    downloads/   files from the Downloads tab (turnpoints .cup, airspace, bulletins, handicap lists)
+  ccr-2026/ ...
+```
+
+The tool recognises each page's type by its content, so pages need no renaming or sorting.
 
 ## User stories
 - As the pilot, I want one command that turns my folder of saved SoaringSpot pages into a
@@ -33,13 +49,18 @@ can be added at any time by saving more pages.
    Given a saved pilots page for a competition
    When I run the command
    Then each pilot entry holds class, competition number, name, glider type and handicap.
+   Handicaps are stored exactly as shown together with their scale, because classes use
+   different scales (e.g. Corsa "110.5" vs Club "1.062"); they are never mixed in one number.
 3. **AC3 – Read daily results**
    Given a saved daily results page
    When I run the command
    Then each flight row holds: competition, class, task number, date, pilot, glider, handicap,
    rank, speed (km/h), distance (km), points, whether the result is a landout/no-finish where the
-   page shows it, and the address of the flight log (IGC) if present. The task type (racing or
-   AAT) and task distance are stored per day where the page shows them.
+   page shows it, DNF/DNS status, penalty notes, and the address of the flight log (IGC) if
+   present. Per day it stores: task type (Racing Task / Assigned Area Task), task distance (for
+   AAT: minimum / maximum / nominal), task duration (AAT), the turnpoint names in order, and
+   whether the task was cancelled ("No task" days and struck-through tasks are recorded as such,
+   with no flights).
 4. **AC4 – Checklist of missing daily pages**
    Given overview pages are saved but some daily pages are not
    When I run the command
@@ -67,10 +88,24 @@ can be added at any time by saving more pages.
 9. **AC9 – Offline**
    When the command runs
    Then it makes no network requests at all.
+10. **AC10 – Flight logs matched to the catalogue**
+    Given IGC files in a competition's `igc/` folder, with any file names
+    When I run the command
+    Then each file is matched to its flight (pilot, class, day) using the date and the glider /
+    competition number in the IGC file header, checked against the catalogue; files that match
+    no flight or match more than one are listed by name with the reason and are never assigned by
+    guesswork; and the checklist page also lists the flights whose flight log is still missing.
+11. **AC11 – Filter by glider**
+    Given the catalogue
+    When I run `comp-prep catalogue <folder> --wingspan 15`
+    Then the summary and the missing-files checklist are limited to 15 m gliders (recognised from
+    the glider type, e.g. "JS3 15m", "Ventus-2ax", "LS 8 15m"); glider types the tool cannot
+    place are listed so the PO can classify them, never silently in- or excluded.
 
 ## Out of scope
-- Downloading anything from SoaringSpot (blocked; B-003 needs Naviter's permission).
-- Downloading or parsing flight logs (B-003, B-005).
+- Downloading anything from the internet (ADR-0006).
+- Reading the flight path inside the IGC files (climbs, glides, heights): B-005. Here only the
+  header is read, to match the file to its flight.
 - Turnpoint coordinates and task geometry (only type and distance here; geometry comes with the
   flight logs / task files later).
 - Files from the competitions' downloads pages (turnpoints, airspace, outlanding fields): the PO
@@ -90,13 +125,16 @@ can be added at any time by saving more pages.
 | Irreversibility | low | Catalogue format is internal and can be rebuilt from the saved pages at any time |
 
 ## Decisions
-- Data source: pages saved by the PO in the browser (PO, 2026-11-29), because SoaringSpot blocks
-  automated access. Naviter to be asked for permission for the flight logs (B-003).
+- ADR-0006: pages and flight logs are saved manually by the PO, because SoaringSpot blocks
+  automated access. No request to Naviter for now (PO, 2026-11-29).
 - Catalogue stored as a local DuckDB file under `data/catalogue/` (internal choice, ADR-0005 lists
   DuckDB).
 
 ## Open questions
-- Exact page layout: built against the first real pages the PO saves (CIM/CCR 2025–2026).
+- Exact page layout: screenshots received (overview, daily results, downloads); the parser is
+  built against the first real saved pages from the PO.
+- Which glider types count as 15 m: a starting list is drafted from the pilots pages and shown to
+  the PO.
 
 ## Test mapping (filled in after build)
 | AC | Test(s) | Status |

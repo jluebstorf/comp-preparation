@@ -12,7 +12,7 @@ top", or "what's next?", or edit this file directly on GitHub.
 ## Next
 <!-- Ranked: the top item is built next. -->
 <!-- Proposed MVP (plan Phases 0–3 + 5); waiting for the PO to confirm the cut. -->
-- [ ] B-003 · Download tasks + IGC files locally (throttled, git-ignored) · M · value: high · risk: privacy, compliance · blocked: SoaringSpot blocks automated downloads; waiting for Naviter's permission (draft: docs/product/naviter-request-draft.md)
+- [ ] B-003 · Import IGC files downloaded manually by the PO (match to catalogue, list missing ones) · M · value: high · risk: privacy · ADR-0006
 - [ ] B-004 · Load terrain, airfields, airspace and landables (with "verified by PO" flag) · M · value: high · risk: reliability (safety)
 - [ ] B-005 · Parse IGC + split flights into climbs/glides, wind and cloudbase per day · L · value: high · risk: reliability
 - [ ] B-006 · Safety-height section cards for 5–10 key crossings (min safe / fast / top of band) · L · value: high · risk: reliability (safety)
@@ -38,6 +38,7 @@ top", or "what's next?", or edit this file directly on GitHub.
 <!-- Not yet clarified. The agent will ask questions before these move up. -->
 - [ ] B-016 · Start strategy analysis (start time/height, gaggles) · M · value: medium
 - [ ] B-017 · Final glide analysis (where pilots started final glide, margins) · S · value: medium
+- [ ] B-027 · Final glide along the ridges: when can you safely start a final glide that follows the ridge (ridge lift, landables along the way) even if the straight-line glide doesn't work yet · M · value: high · risk: reliability (safety) · related B-017, B-024 · PO idea 2026-11-29
 - [ ] B-018 · Nightly update workflow during the WGC (forecast → analog days → refreshed files) · M · value: medium
 - [ ] B-024 · Wind/ridge layer: which slopes work in which wind direction and strength · M · value: medium
 - [ ] B-025 · Forecast check: past forecasts vs what actually happened in Rieti · M · value: medium
