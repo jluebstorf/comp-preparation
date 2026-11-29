@@ -1,7 +1,7 @@
 # Spec 002 · Flight processing: climbs, glides, wind and cloudbase
 
 - **Backlog item**: B-005
-- **Status**: Confirmed by PO (2026-11-29) → Built (2026-11-29)
+- **Status**: Confirmed by PO (2026-11-29) → Built and reviewed (2026-11-29) → checked against SeeYou by PO (2026-11-29)
 - **Size**: L
 
 ## Summary (plain language)
@@ -104,6 +104,19 @@ and the comparison with top pilots (B-013/B-014).
 - AC3: reported as "engine sensor active" (MOP on some jets/turbos is not always the engine);
   airbrake/landing-roll noise (ends <3 min before landing, <150 m above it, no climb) is ignored.
 
+## SeeYou check (PO, 2026-11-29)
+| Flight | Avg climb tool / SeeYou | Circling % | Cruise km/h | Glide ratio | Climbs | Max alt |
+|---|---|---|---|---|---|---|
+| JD | 1.52 / 1.5 | 35.8 / 35.9 | 153.8 / 154.1 | 46.7 / 48 | 36 / 34 | 3429 / 3448 |
+| MS | 1.88 / 1.9 | 29.8 / 28.4 | 146.6 / 146.1 | 46.4 / 48 | 33 / 26 | 3346 / 3352 |
+| TM | 1.85 / 1.8 | 36.4 / 34.7 | 147.0 / 146.1 | 36.1 / 39 | 41 / 30 | 3375 / 3305 |
+
+All within the agreed tolerances. The remaining differences come from scope: SeeYou's statistics
+cover the task (start to finish), this tool the whole flight (release to landing), e.g. TM's
+highest point was before the start; the glide ratio here includes pre-start and post-finish
+glides (3-8 % lower, the cautious direction), and short circles (<60 s) count as climbs here.
+Comparisons between pilots (B-013/B-014) must use the start-to-finish part.
+
 ## Findings from the PO's real flights (CIM 2026 task 10, 25 logs)
 - **Warm air:** in flight, GPS height is about 150 m above the instrument (pressure + QNH) height
   at climb tops, while both agree on the ground. That is the known warm-air error of pressure
@@ -133,5 +146,5 @@ and the comparison with top pilots (B-013/B-014).
 | AC5 | `test_command_writes_flights_climbs_glides_and_day_values`, `test_flight_summary_values` | ✅ |
 | AC6 | `test_wind_from_circling_matches_the_simulated_wind`, `test_day_wind_counts_climbs_and_marks_weak_values` | ✅ |
 | AC7 | `test_day_climb_tops_are_median_and_top_ten_percent`, `test_command_writes_flights_climbs_glides_and_day_values` (label) | ✅ |
-| AC8 | `test_compare_page_lists_chosen_flights_with_empty_seeyou_columns`, `test_compare_with_unknown_flight_fails` — PO's check against SeeYou still to do | ⚠️ PO |
+| AC8 | `test_compare_page_lists_chosen_flights_with_empty_seeyou_columns`, `test_compare_with_unknown_flight_fails`; PO's SeeYou check on JD, MS, TM (2026-11-29): average climb within 0.05 m/s, time circling within 1.7 points, cruise speed within 1 km/h | ✅ |
 | AC9 | `test_rerun_replaces_results`, `test_output_outside_data_is_refused`, `test_flights_command_is_offline` | ✅ |

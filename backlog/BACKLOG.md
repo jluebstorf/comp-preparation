@@ -7,7 +7,6 @@ top", or "what's next?", or edit this file directly on GitHub.
 
 ## Now
 <!-- Being built right now (max 1–2). -->
-- [ ] B-005 · Parse IGC + split flights into climbs/glides, wind and cloudbase per day · L · value: high · risk: reliability · spec: docs/specs/002-flight-processing.md (draft)
 
 ## Next
 <!-- Ranked: the top item is built next. -->
@@ -24,7 +23,7 @@ top", or "what's next?", or edit this file directly on GitHub.
 - [ ] B-010 · Day-type classification + historical weather (ERA5, soundings, METARs, from flights) · L · value: high
 - [ ] B-011 · "Days like tomorrow" analog search from a forecast · M · value: high
 - [ ] B-012 · Task-setting patterns (turnpoints, areas, lengths, AAT vs racing, by weather) · M · value: medium
-- [ ] B-013 · Fast vs slow pilots in Club class (circling %, climb, cruise speed, start time, route) · L · value: high
+- [ ] B-013 · Fast vs slow pilots in Club class (circling %, climb, cruise speed, start time, route) · L · value: high · use the start-to-finish part of each flight (as SeeYou does; spec 002 SeeYou check)
 - [ ] B-014 · Compare own flights with top pilots on the same sections · M · value: high
 - [ ] B-015 · Local map viewer with 3D terrain and layers · L · value: medium
 - [ ] B-019 · Task briefing sheet / kneeboard card from the day's task (crossings, landables, past top routes) · L · value: high · risk: reliability (safety)
@@ -50,5 +49,6 @@ top", or "what's next?", or edit this file directly on GitHub.
 
 ## Done
 <!-- Most recent first: - [x] B-NNN · Title · shipped YYYY-MM-DD · spec: docs/specs/NNN-... -->
+- [x] B-005 · Flight processing: climbs, glides, day wind and climb tops · shipped 2026-11-29 · spec: docs/specs/002-flight-processing.md
 - [x] B-002 · Catalogue Rieti comps/days/flights from saved SoaringSpot pages · shipped 2026-11-29 · spec: docs/specs/001-competition-catalogue.md
 - [x] B-001 · Project skeleton + quality gate · shipped 2026-11-29
