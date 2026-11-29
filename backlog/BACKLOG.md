@@ -7,13 +7,13 @@ top", or "what's next?", or edit this file directly on GitHub.
 
 ## Now
 <!-- Being built right now (max 1–2). -->
+- [ ] B-005 · Parse IGC + split flights into climbs/glides, wind and cloudbase per day · L · value: high · risk: reliability · spec: docs/specs/002-flight-processing.md (draft)
 
 ## Next
 <!-- Ranked: the top item is built next. -->
 <!-- Proposed MVP (plan Phases 0–3 + 5); waiting for the PO to confirm the cut. -->
 - [ ] B-003 · Import IGC files downloaded manually by the PO (match to catalogue, list missing ones) · M · value: high · risk: privacy · ADR-0006 · note: also request flight logs of DNS rows that flew (e.g. start voided by an airspace violation, then outlanded) for the safety/outlanding analysis, kept out of result statistics
 - [ ] B-004 · Load terrain, airfields, airspace and landables (with "verified by PO" flag) · M · value: high · risk: reliability (safety)
-- [ ] B-005 · Parse IGC + split flights into climbs/glides, wind and cloudbase per day · L · value: high · risk: reliability
 - [ ] B-006 · Safety-height section cards for 5–10 key crossings (min safe / fast / top of band) · L · value: high · risk: reliability (safety)
 - [ ] B-007 · Export cockpit files for the flight computer (landables, decision points, danger zones) · M · value: high · risk: reliability (safety)
 
