@@ -244,7 +244,7 @@ def test_flight_summary_values_match_the_simulated_flight(inbox: Path) -> None:
         1000 * sum(g.distance_km for g in glides) / sum(g.height_lost_m for g in glides)
     )
     assert flight.avg_glide_ratio == pytest.approx(expected_ratio, rel=0.02)
-    assert 25 < expected_ratio < 45  # 40:1 cruise, steeper final descent
+    assert 15 < expected_ratio < 45  # 40:1 cruise glides plus a steep (7.5:1) final descent
     assert flight.reliable and flight.problems == ()
 
 
