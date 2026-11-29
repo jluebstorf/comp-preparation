@@ -135,21 +135,36 @@ def flight_glider(results: list[FlightResult]) -> str:
     return known[0] if known else results[0].glider
 
 
-# Classes in which only 15 m gliders fly (PO, 2026-11-29: pilots often enter e.g. an "LS 8-18" or
-# "LS 3-17" but fly it with 15 m tips; the class they are scored in tells the span).
-_15M_CLASS = re.compile(r"15\s*m|standard|\bstd\b|\bclub\b", re.IGNORECASE)
+# Classes in which only 15 m gliders fly. PO, 2026-11-29: pilots often enter e.g. "LS 8-18" or
+# "LS 3-17" but fly 15 m tips, so for 15 m and Standard classes the class decides first. Club
+# classes also admit longer gliders (e.g. "DG 600 17m" in Club Italia), so there the name and type
+# come first and the class is only a fallback.
+_15M_CLASS = re.compile(r"15\s*m|standard|\bstd\b", re.IGNORECASE)
+_CLUB_CLASS = re.compile(r"\bclub\b", re.IGNORECASE)
+
+
+def _class_matches(pattern: re.Pattern[str], class_slug: str, class_name: str) -> bool:
+    return bool(pattern.search(class_name) or pattern.search(class_slug.replace("-", " ")))
 
 
 def is_15m_class(class_slug: str, class_name: str) -> bool:
-    return bool(_15M_CLASS.search(class_name) or _15M_CLASS.search(class_slug.replace("-", " ")))
+    return _class_matches(_15M_CLASS, class_slug, class_name)
 
 
 def flight_span(catalogue: Catalogue, results: list[FlightResult]) -> tuple[float | None, str]:
     """Wingspan of one flight and where it comes from, in this order:
-    1. a span written in the glider name ("DG 600 17m") - "name";
-    2. a well-known type with a single span ("Ventus-2a") - "type";
-    3. scored in a 15 m / Standard / Club class (covers "LS 8-18" flown with 15 m tips) - "class";
+    1. scored in a 15 m or Standard class - 15 m, "class";
+    2. a span written in the glider name ("DG 600 17m") - "name";
+    3. a well-known type with a single span ("Ventus-2a") - "type";
+    4. scored in a Club class - 15 m, "class";
     otherwise unknown, and the PO is asked to classify it."""
+
+    def class_name(result: FlightResult) -> str:
+        day = catalogue.task_days.get((result.contest_slug, result.class_slug, result.task_number))
+        return day.class_name if day else ""
+
+    if any(is_15m_class(r.class_slug, class_name(r)) for r in results):
+        return 15.0, "class"
     for result in results:
         explicit = explicit_span_m(result.glider)
         if explicit is not None:
@@ -158,10 +173,8 @@ def flight_span(catalogue: Catalogue, results: list[FlightResult]) -> tuple[floa
         span = wingspan_m(result.glider)
         if span is not None:
             return span, "type"
-    for result in results:
-        day = catalogue.task_days.get((result.contest_slug, result.class_slug, result.task_number))
-        if is_15m_class(result.class_slug, day.class_name if day else ""):
-            return 15.0, "class"
+    if any(_class_matches(_CLUB_CLASS, r.class_slug, class_name(r)) for r in results):
+        return 15.0, "class"
     return None, "unknown"
 
 

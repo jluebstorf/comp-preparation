@@ -638,3 +638,15 @@ def test_flight_in_corsa_and_15m_trials_uses_the_trials_class(full_inbox: Path) 
     pages.joinpath("corsa2.html").write_text(_page("corsa", "Ventus-2c"), encoding="utf-8")
     pages.joinpath("trials2.html").write_text(_page("15m-trials", "Ventus-2c"), encoding="utf-8")
     assert _flight_span_of(full_inbox, "VV") == (15.0, "class")
+
+
+def test_15m_class_beats_an_explicit_longer_span_in_the_name(full_inbox: Path) -> None:
+    page = _page("15m-trials", "JS3 18m")
+    (full_inbox / "test-2026" / "pages" / "trials2.html").write_text(page, encoding="utf-8")
+    assert _flight_span_of(full_inbox, "VV") == (15.0, "class")
+
+
+def test_club_class_is_only_a_fallback_for_unclear_names(full_inbox: Path) -> None:
+    page = _page("club", "LS 3-17")
+    (full_inbox / "test-2026" / "pages" / "club2.html").write_text(page, encoding="utf-8")
+    assert _flight_span_of(full_inbox, "VV") == (15.0, "class")
