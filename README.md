@@ -178,8 +178,10 @@ adding pages never creates duplicates. The tool never connects to the internet.
 dependency audit.
 
 ### Data
-Downloaded flight logs, results and derived databases live in `data/` on your Mac only. That folder is
-git-ignored and must never be committed; a guardrail test fails if it is.
+Saved SoaringSpot pages (`data/inbox/*/pages/`) and Downloads files (`data/inbox/*/downloads/`) are
+committed to this private repository (ADR-0007), so the agent can check rules against real data.
+Flight logs (`.igc`), the catalogue database and everything else in `data/` stay on your Mac only;
+a guardrail test fails if they are committed. Keep this repository private.
 
 ### Deploy
 Nothing to deploy: the tool runs locally. Cockpit files are exported to `exports/` (git-ignored) and copied to
