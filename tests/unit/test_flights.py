@@ -239,6 +239,12 @@ def test_flight_summary_values_match_the_simulated_flight(inbox: Path) -> None:
     assert flight.max_alt_m == pytest.approx(max(c.top_m for c in phases.climbs), abs=1)
     assert flight.min_alt_after_release_m < 450  # final descent to the field
     assert flight.cruise_kmh is not None and 110 < flight.cruise_kmh < 150
+    glides = [g for g in phases.glides if g.height_lost_m > 0]
+    expected_ratio = (
+        1000 * sum(g.distance_km for g in glides) / sum(g.height_lost_m for g in glides)
+    )
+    assert flight.avg_glide_ratio == pytest.approx(expected_ratio, rel=0.02)
+    assert 25 < expected_ratio < 45  # 40:1 cruise, steeper final descent
     assert flight.reliable and flight.problems == ()
 
 

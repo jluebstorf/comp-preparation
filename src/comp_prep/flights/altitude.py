@@ -138,7 +138,7 @@ def altitude_msl(track: Track, qnh_hpa: float | None, takeoff_index: int | None 
         offset = float(np.median(alt[ground][both] - gps[ground][both]))
         if abs(offset) > GROUND_DISAGREE_M:
             reasons.append(
-                f"on the ground pressure and GPS altitude differ by {offset:+.0f} m (wrong QNH or "
-                "faulty sensor?)"
+                f"on the ground pressure and GPS altitude differ by {offset:+.0f} m "
+                "(wrong QNH, faulty sensor or GPS not yet settled?)"
             )
     return Altitude(alt, gps, source, bool(reasons), tuple(reasons), tuple(notes))

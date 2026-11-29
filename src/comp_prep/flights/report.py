@@ -16,6 +16,11 @@ def _fmt(value: float | None, digits: int = 1) -> str:
     return "-" if value is None else f"{value:.{digits}f}"
 
 
+def _clock(t_utc_s: float) -> str:
+    minutes = round(local_hour(t_utc_s) * 60) % (24 * 60)
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"
+
+
 def summary_lines(run: ProcessingRun, winds: list[DayWind], tops: list[DayClimbTops]) -> list[str]:
     lines = ["Flight processing summary", f"  Flights processed: {len(run.flights)}"]
     climbs = [c for f in run.flights for c in f.phases.climbs]
@@ -27,8 +32,7 @@ def summary_lines(run: ProcessingRun, winds: list[DayWind], tops: list[DayClimbT
     lines.append(f"  Engine sensor active: {len(engines)} flight(s)")
     for f in engines:
         spans = ", ".join(
-            f"{local_hour(e.start_s):05.2f} h at {e.alt_start_m:.0f} m"
-            for e in f.phases.engine_runs
+            f"{_clock(e.start_s)} at {e.alt_start_m:.0f} m" for e in f.phases.engine_runs
         )
         lines.append(f"    - {f.file}: {spans}")
     excluded = run.excluded_from_day_values()
