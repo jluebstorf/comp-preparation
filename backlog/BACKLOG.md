@@ -7,13 +7,12 @@ top", or "what's next?", or edit this file directly on GitHub.
 
 ## Now
 <!-- Being built right now (max 1–2). -->
+- [ ] B-002 · Catalogue Rieti comps/days/flights from pages saved from SoaringSpot (start: CIM + CCR 2025–2026) · M · value: high · risk: privacy, compliance · spec: docs/specs/001-competition-catalogue.md (draft)
 
 ## Next
 <!-- Ranked: the top item is built next. -->
 <!-- Proposed MVP (plan Phases 0–3 + 5); waiting for the PO to confirm the cut. -->
-- [ ] B-001 · Project skeleton + quality gate (after stack decision) · S · value: high · risk: irreversibility
-- [ ] B-002 · Catalogue all Rieti comps/days/flights from SoaringSpot (CIM, CCR, EGC 2015) · M · value: high · risk: privacy, compliance
-- [ ] B-003 · Download tasks + IGC files locally (throttled, git-ignored) · M · value: high · risk: privacy, compliance
+- [ ] B-003 · Download tasks + IGC files locally (throttled, git-ignored) · M · value: high · risk: privacy, compliance · blocked: SoaringSpot blocks automated downloads; waiting for Naviter's permission (draft: docs/product/naviter-request-draft.md)
 - [ ] B-004 · Load terrain, airfields, airspace and landables (with "verified by PO" flag) · M · value: high · risk: reliability (safety)
 - [ ] B-005 · Parse IGC + split flights into climbs/glides, wind and cloudbase per day · L · value: high · risk: reliability
 - [ ] B-006 · Safety-height section cards for 5–10 key crossings (min safe / fast / top of band) · L · value: high · risk: reliability (safety)
@@ -46,3 +45,4 @@ top", or "what's next?", or edit this file directly on GitHub.
 
 ## Done
 <!-- Most recent first: - [x] B-NNN · Title · shipped YYYY-MM-DD · spec: docs/specs/NNN-... -->
+- [x] B-001 · Project skeleton + quality gate · shipped 2026-11-29
