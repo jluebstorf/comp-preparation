@@ -1,10 +1,8 @@
-<!-- vibe:brief-unfilled -->
-<!-- Draft written from the kickoff conversation on 2026-11-29. Remove the marker line above once the PO confirms. -->
 
 # Product Brief
 
-> Status: **Draft, waiting for the Product Owner's confirmation** (open questions in §9)
-> Confirmed by the Product Owner on: _date_
+> Status: **Confirmed**
+> Confirmed by the Product Owner on: 2026-11-29
 
 ## 1. Summary
 - **Product name**: comp-preparation (working name)
@@ -56,7 +54,7 @@ reach calculation or the PO's own judgement.
 
 ## 4. Core features (MVP)
 See `backlog/BACKLOG.md` for the prioritised list and `docs/product/plan.md` for the phased plan.
-MVP cut agreed: _no, waiting for the PO_
+MVP cut agreed: yes (2026-11-29), order as in the backlog
 
 ## 5. Data & integrations
 - **Data stored**: competition flight logs (IGC files), tasks and results from SoaringSpot,
@@ -86,7 +84,7 @@ MVP cut agreed: _no, waiting for the PO_
 | Recovery targets (max data loss / max downtime) | Raw data can be downloaded again. Code and derived results live in git |
 
 ## 7. Operations & ownership
-- Accounts owned by the PO: GitHub (`jluebstorf/comp-preparation`)
+- Accounts owned by the PO: GitHub (`jluebstorf/comp-preparation`, private)
 - Long-term maintainers: the PO with Claude
 - How the PO tests before use: run the analysis locally, check results on the map, then test the
   cockpit files on real flights at home before Rieti
@@ -98,9 +96,8 @@ MVP cut agreed: _no, waiting for the PO_
 - Apps or sites the PO likes: SeeYou, WeGlide, XCSoar, kk7 thermal maps (as references)
 
 ## 9. Open questions
-1. Is the GitHub repository private? (If it is public, extra care is needed so that no pilot
-   names or flight data are ever committed.)
-2. Which file formats the LX9070 and WeGlide Copilot import is checked during B-007 (cockpit export).
+1. Which file formats the LX9070 and WeGlide Copilot import is checked during B-007 (cockpit export).
 
 Answered on 2026-11-29: worst outcomes agreed; flight computer LX9070 (+ WeGlide Copilot);
-Mac; budget €0 (≤ €5 OK); no fixed timeline; Python (ADR-0005).
+Mac; budget €0 (≤ €5 OK); no fixed timeline; Python (ADR-0005); GitHub repo is private
+(flight data and pilot names still never go into git).

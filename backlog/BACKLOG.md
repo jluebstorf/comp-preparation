@@ -29,12 +29,20 @@ top", or "what's next?", or edit this file directly on GitHub.
 - [ ] B-013 · Fast vs slow pilots in Club class (circling %, climb, cruise speed, start time, route) · L · value: high
 - [ ] B-014 · Compare own flights with top pilots on the same sections · M · value: high
 - [ ] B-015 · Local map viewer with 3D terrain and layers · L · value: medium
+- [ ] B-019 · Task briefing sheet / kneeboard card from the day's task (crossings, landables, past top routes) · L · value: high · risk: reliability (safety)
+- [ ] B-020 · Timing by area: when thermals start and when they shut down (sea breeze, overdevelopment, decay) · M · value: high
+- [ ] B-021 · Time-loss breakdown of own flights vs a reference pilot (climbs, deviations, too high) · M · value: high · extends B-014
+- [ ] B-022 · Landable-field workbook (satellite view, size, slope, approach, August crops, road access, "checked by me") · M · value: high · risk: reliability (safety)
+- [ ] B-023 · AAT turn-area analysis: where it is historically best to turn in each area, and why · M · value: high
 
 ## Ideas
 <!-- Not yet clarified. The agent will ask questions before these move up. -->
 - [ ] B-016 · Start strategy analysis (start time/height, gaggles) · M · value: medium
 - [ ] B-017 · Final glide analysis (where pilots started final glide, margins) · S · value: medium
 - [ ] B-018 · Nightly update workflow during the WGC (forecast → analog days → refreshed files) · M · value: medium
+- [ ] B-024 · Wind/ridge layer: which slopes work in which wind direction and strength · M · value: medium
+- [ ] B-025 · Forecast check: past forecasts vs what actually happened in Rieti · M · value: medium
+- [ ] B-026 · MacCready / speed-to-fly calibration per day type for the LS3 · S · value: medium
 
 ## Done
 <!-- Most recent first: - [x] B-NNN · Title · shipped YYYY-MM-DD · spec: docs/specs/NNN-... -->

@@ -151,5 +151,26 @@ Licences are checked during `/audit`.
 
 ## Your application
 
-_This section is filled in by the agent during `/kickoff`: what the app is, how to run it, test it,
-and deploy it._
+**comp-prep** is a personal analysis tool (private repository) that learns from past gliding
+competitions in Rieti to prepare one club-class pilot for WGC Rieti 2027, safety first. It
+produces preparation material and files for the LX9070. See `docs/product/brief.md` and
+`docs/product/plan.md`.
+
+### Run (Mac)
+1. Install uv once: `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`).
+2. In the repository folder: `uv sync`, then `uv run comp-prep --version`.
+
+### Test
+`scripts/verify` runs everything: format, lint, type check, tests (coverage ≥ 85%) and the
+dependency audit.
+
+### Data
+Downloaded flight logs, results and derived databases live in `data/` on your Mac only. That folder is
+git-ignored and must never be committed; a guardrail test fails if it is.
+
+### Deploy
+Nothing to deploy: the tool runs locally. Cockpit files are exported to `exports/` (git-ignored) and copied to
+the LX9070.
+
+### Guardrails
+- `tests/guardrails/test_no_flight_data_in_git.py`: no flight logs or pilot data in git.

@@ -42,3 +42,15 @@ Thumbs.db
 # Claude Code: team-mode worktrees and per-session hook state
 .claude/worktrees/
 .claude/state/
+
+# Flight and pilot data — personal analysis only, NEVER commit (brief §5/§6,
+# enforced by tests/guardrails/test_no_flight_data_in_git.py)
+data/
+*.igc
+*.IGC
+*.nmea
+*.duckdb
+*.parquet
+*.sqlite
+*.db
+exports/
