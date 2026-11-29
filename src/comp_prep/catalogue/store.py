@@ -9,7 +9,14 @@ from pathlib import Path
 
 import duckdb
 
-from comp_prep.catalogue.builder import Catalogue
+from comp_prep.catalogue.builder import (
+    Catalogue,
+    FlightKey,
+    flight_glider,
+    flight_id,
+    handicap_scale,
+    handicap_value,
+)
 from comp_prep.catalogue.gliders import wingspan_m
 
 _SCHEMA = """
@@ -22,13 +29,17 @@ CREATE TABLE task_days (contest_slug VARCHAR, class_slug VARCHAR, class_name VAR
     task_number INTEGER, day DATE, result_status VARCHAR, cancelled BOOLEAN, task_type VARCHAR,
     distance_km DOUBLE, distance_min_km DOUBLE, distance_max_km DOUBLE, duration_text VARCHAR,
     turnpoints VARCHAR[], daily_path VARCHAR);
-CREATE TABLE results (contest_slug VARCHAR, class_slug VARCHAR, task_number INTEGER, day DATE,
+CREATE TABLE flights (flight_id VARCHAR PRIMARY KEY, contest_slug VARCHAR, day DATE,
+    cn VARCHAR, glider VARCHAR, wingspan_m DOUBLE, classes VARCHAR[]);
+CREATE TABLE results (flight_id VARCHAR, contest_slug VARCHAR, class_slug VARCHAR,
+    task_number INTEGER, day DATE,
     rank_text VARCHAR, status VARCHAR, cn VARCHAR, pilot VARCHAR, club VARCHAR, glider VARCHAR,
-    wingspan_m DOUBLE, handicap_raw VARCHAR, handicap DOUBLE, handicap_scale VARCHAR,
+    wingspan_m DOUBLE, handicap_raw VARCHAR, handicap_value DOUBLE, handicap_scale VARCHAR,
     start_time VARCHAR, finish_time VARCHAR, duration_s INTEGER, speed_kmh DOUBLE,
     distance_km DOUBLE, points INTEGER, notes VARCHAR[], igc_path VARCHAR);
 CREATE TABLE pilots (contest_slug VARCHAR, class_name VARCHAR, cn VARCHAR, pilot VARCHAR,
-    club VARCHAR, glider VARCHAR, wingspan_m DOUBLE, handicap_raw VARCHAR);
+    club VARCHAR, glider VARCHAR, wingspan_m DOUBLE, handicap_raw VARCHAR,
+    handicap_value DOUBLE, handicap_scale VARCHAR);
 CREATE TABLE task_points (contest_slug VARCHAR, class_slug VARCHAR, task_number INTEGER,
     day DATE, point_index INTEGER, name VARCHAR, lat_deg DOUBLE, lon_deg DOUBLE,
     elevation_m DOUBLE, point_type VARCHAR, zone VARCHAR);
@@ -40,21 +51,14 @@ CREATE TABLE igc_files (file VARCHAR, contest_slug VARCHAR, day DATE, cn VARCHAR
 """
 
 
-def _handicap(raw: str) -> tuple[float | None, str | None]:
-    """Keep the scale with the number: Italian club factors (1.065) and index handicaps (115)
-    must never be compared as if they were the same kind of number."""
-    try:
-        value = float(raw.replace(",", "."))
-    except ValueError:
-        return None, None
-    return value, ("factor" if value < 10 else "index")
-
-
 def write_catalogue(catalogue: Catalogue, path: Path) -> None:
+    """Build into a temporary file and move it into place, so a failure part-way never leaves
+    the PO without the previous catalogue."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        path.unlink()
-    with duckdb.connect(str(path)) as con:
+    tmp = path.with_suffix(".tmp.duckdb")
+    if tmp.exists():
+        tmp.unlink()
+    with duckdb.connect(str(tmp)) as con:
         con.execute(_SCHEMA)
         con.executemany(
             "INSERT INTO contests VALUES (?, ?, ?, ?, ?, ?)",
@@ -109,6 +113,7 @@ def write_catalogue(catalogue: Catalogue, path: Path) -> None:
             "results",
             [
                 [
+                    flight_id(FlightKey(r.contest_slug, r.day, r.cn.upper())),
                     r.contest_slug,
                     r.class_slug,
                     r.task_number,
@@ -121,7 +126,8 @@ def write_catalogue(catalogue: Catalogue, path: Path) -> None:
                     r.glider,
                     wingspan_m(r.glider),
                     r.handicap_raw,
-                    *_handicap(r.handicap_raw),
+                    handicap_value(r.handicap_raw),
+                    handicap_scale(r.handicap_raw),
                     r.start_time,
                     r.finish_time,
                     r.duration_s,
@@ -147,8 +153,26 @@ def write_catalogue(catalogue: Catalogue, path: Path) -> None:
                     p.glider,
                     wingspan_m(p.glider),
                     p.handicap_raw,
+                    handicap_value(p.handicap_raw),
+                    handicap_scale(p.handicap_raw),
                 ]
-                for p in catalogue.pilots
+                for p in catalogue.pilots.values()
+            ],
+        )
+        _insert(
+            con,
+            "flights",
+            [
+                [
+                    flight_id(key),
+                    key.contest_slug,
+                    key.day,
+                    key.cn,
+                    flight_glider(results),
+                    wingspan_m(flight_glider(results)),
+                    [r.class_slug for r in results],
+                ]
+                for key, results in catalogue.flights().items()
             ],
         )
         _insert(
@@ -198,9 +222,11 @@ def write_catalogue(catalogue: Catalogue, path: Path) -> None:
             ],
         )
 
+    tmp.replace(path)
+
 
 def _insert(con: duckdb.DuckDBPyConnection, table: str, rows: list[list[object]]) -> None:
     if not rows:
         return
     placeholders = ", ".join("?" for _ in rows[0])
-    con.executemany(f"INSERT INTO {table} VALUES ({placeholders})", rows)  # noqa: S608
+    con.executemany(f"INSERT INTO {table} VALUES ({placeholders})", rows)  # noqa: S608 - table is a constant in this module; values are bound as ? parameters

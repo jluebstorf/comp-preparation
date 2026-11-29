@@ -54,6 +54,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 def run_catalogue(inbox: Path, out: Path, wingspan: float | None) -> int:
     # Imported here so `comp-prep --version` stays fast.
+    import duckdb
+
     from comp_prep.catalogue.builder import GliderFilter, build_catalogue, missing_report
     from comp_prep.catalogue.report import summary_lines, write_missing_page
     from comp_prep.catalogue.store import write_catalogue
@@ -66,21 +68,32 @@ def run_catalogue(inbox: Path, out: Path, wingspan: float | None) -> int:
         )
         return 2
     if not inbox.is_dir():
+        if not inbox.resolve().is_relative_to(data_root):
+            print(f"{inbox} does not exist.")
+            return 2
         inbox.mkdir(parents=True, exist_ok=True)
         print(
             f"Created {inbox}/. Put one folder per competition in it, e.g. "
             f"{inbox}/cim-2026/ with sub-folders pages/, igc/ and downloads/."
         )
         return 0
-    for competition in (p for p in inbox.iterdir() if p.is_dir()):
-        for sub in ("pages", "igc", "downloads"):
-            (competition / sub).mkdir(exist_ok=True)
+    if inbox.resolve().is_relative_to(data_root):  # never create folders elsewhere
+        for competition in (p for p in inbox.iterdir() if p.is_dir()):
+            for sub in ("pages", "igc", "downloads"):
+                (competition / sub).mkdir(exist_ok=True)
 
     catalogue = build_catalogue(inbox)
     glider_filter = GliderFilter(wingspan)
     missing = missing_report(catalogue, glider_filter)
-    write_catalogue(catalogue, out / "catalogue.duckdb")
-    write_missing_page(catalogue, missing, out / "missing.html", glider_filter)
+    try:
+        write_catalogue(catalogue, out / "catalogue.duckdb")
+        write_missing_page(catalogue, missing, out / "missing.html", glider_filter)
+    except (OSError, duckdb.Error) as error:
+        print(
+            f"Could not write the catalogue to {out}/ ({error}). Close any program that has "
+            "catalogue.duckdb open and run the command again."
+        )
+        return 1
     for line in summary_lines(catalogue, glider_filter, missing):
         print(line)
     print(f"Catalogue written to {out / 'catalogue.duckdb'}; checklist: {out / 'missing.html'}")

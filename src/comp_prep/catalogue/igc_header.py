@@ -16,6 +16,7 @@ from pathlib import Path
 _NAME = re.compile(r"(?P<y>\d)(?P<m>[1-9A-C])(?P<d>[1-9A-V])_(?P<cn>[A-Za-z0-9]+)\.igc$", re.I)
 _DATE = re.compile(r"^HFDTE(?:DATE:)?(\d{2})(\d{2})(\d{2})")
 _MAX_HEADER_LINES = 400
+_MAX_LINE_CHARS = 4096
 
 
 @dataclass(frozen=True)
@@ -63,12 +64,15 @@ def read_igc_header(path: Path) -> IgcHeader:
     glider = ""
     cid = ""
     with path.open("r", encoding="latin-1", newline=None) as handle:
-        first = handle.readline()
+        first = handle.readline(_MAX_LINE_CHARS)
         if not first.startswith("A"):
             raise ValueError("does not start with an IGC 'A' record, so it is not an IGC file")
-        for index, raw in enumerate(handle):
+        for _ in range(_MAX_HEADER_LINES):
+            raw = handle.readline(_MAX_LINE_CHARS)
+            if not raw:
+                break
             line = raw.strip()
-            if line.startswith("B") or index > _MAX_HEADER_LINES:
+            if line.startswith("B"):
                 break
             if match := _DATE.match(line):
                 day, month, year = (int(g) for g in match.groups())

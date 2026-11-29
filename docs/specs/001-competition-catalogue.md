@@ -128,7 +128,11 @@ The tool recognises each page's type by its content, so pages need no renaming o
 - ADR-0006: pages and flight logs are saved manually by the PO, because SoaringSpot blocks
   automated access. No request to Naviter for now (PO, 2026-11-29).
 - Catalogue stored as a local DuckDB file under `data/catalogue/` (internal choice, ADR-0005 lists
-  DuckDB).
+  DuckDB). Libraries added: `duckdb` (MIT) and `beautifulsoup4` (MIT) for reading saved pages.
+- One flight scored in several classes is stored once in `flights` (key: competition, day, CN);
+  every row in `results` carries its `flight_id`. Count flights, not result rows.
+- Handicaps are stored with their scale (`factor` or `index`); index values from different classes
+  may come from different lists, so compare handicaps only within one class.
 
 ## Open questions
 - Exact page layout: screenshots received (overview, daily results, downloads); the parser is

@@ -14,6 +14,8 @@ _EXPLICIT = re.compile(r"(?<![\d.,])(\d{2}(?:[.,]\d)?)\s*m\b", re.IGNORECASE)
 # Checked in order: more specific prefixes first. None = ambiguous from the name alone.
 _KNOWN: tuple[tuple[str, float | None], ...] = (
     ("asw20l", None),  # 15 m or 16.6 m with tip extensions
+    ("asw20c", None),  # ASW 20 C / CL: can fly with 16.6 m tips
+    ("ls8s", None),  # LS8-s: 15 or 18 m
     ("ventus2c", None),
     ("discus2c", None),
     ("asg29", None),
@@ -43,22 +45,33 @@ _KNOWN: tuple[tuple[str, float | None], ...] = (
     ("pegase", 15.0),
     ("arcus", 20.0),
     ("duodiscus", 20.0),
-    ("janusc", 18.2),
+    ("janusc", 20.0),
+    ("janus", 18.2),
     ("antares", None),
     ("nimbus4", 26.5),
     ("eta", 30.9),
 )
+# Names that must match exactly ("Eta" must not catch "Etap").
+_EXACT = {"eta"}
 
 
 def wingspan_m(glider: str) -> float | None:
     """Return the wingspan in metres, or None if it cannot be told from the type name."""
-    explicit = _EXPLICIT.search(glider)
-    if explicit:
-        return float(explicit.group(1).replace(",", "."))
+    spans = _EXPLICIT.findall(glider)
+    if re.search(r"\d{2}\s*/\s*\d{2}\s*m\b", glider, re.IGNORECASE):
+        return None  # "15/18m": the name does not say which span was flown
+    if spans:
+        return float(spans[0].replace(",", "."))
     if re.search(r"\bmini\b", glider, re.IGNORECASE) and "lak 17" in glider.lower():
         return 15.0
     key = re.sub(r"[^a-z0-9]", "", glider.lower())
     for prefix, span in _KNOWN:
-        if key.startswith(prefix.replace(" ", "")):
-            return span
+        prefix = prefix.replace(" ", "")
+        if prefix in _EXACT:
+            if key == prefix:
+                return span
+            continue
+        if key.startswith(prefix):
+            # A number after the type ("LS 3-17", "ASW 27-18", "LS6-c18") is a span variant.
+            return None if re.search(r"\d", key[len(prefix) :]) else span
     return None

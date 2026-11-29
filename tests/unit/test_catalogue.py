@@ -155,7 +155,7 @@ def test_handicaps_of_different_scales_are_stored_with_their_scale(full_inbox: P
     assert main(["catalogue", str(full_inbox), "--out", "data/catalogue"]) == 0
     with duckdb.connect("data/catalogue/catalogue.duckdb", read_only=True) as con:
         rows = con.execute(
-            "SELECT cn, handicap, handicap_scale FROM results WHERE cn IN ('AA', 'TT') "
+            "SELECT cn, handicap_value, handicap_scale FROM results WHERE cn IN ('AA', 'TT') "
             "AND task_number = 10 ORDER BY cn"
         ).fetchall()
     assert rows == [("AA", 115.0, "index"), ("TT", 1.065, "factor")]
@@ -419,3 +419,181 @@ def test_wingspan_filter_limits_counts_and_lists_unknown_gliders(
     assert "please classify): Ventus-2c" in out
     missing = missing_report(build_catalogue(full_inbox), GliderFilter(15.0))
     assert {k.cn for k, _ in missing.flight_logs} == {"DD", "TT"}
+
+
+# Review round 1 - regression tests -----------------------------------------------------
+
+
+def _expect_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: str, reason: str
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    inbox = _competition(tmp_path, {"pages/overview.html": OVERVIEW, "pages/bad.html": page})
+    catalogue = build_catalogue(inbox)
+    problems = {p.file.rsplit("/", 1)[-1]: p.reason for p in catalogue.problems}
+    assert reason in problems["bad.html"]
+    assert catalogue.overview  # the good page was still read
+
+
+@pytest.mark.parametrize(
+    ("page", "reason"),
+    [
+        (OVERVIEW.replace("15/08/2026", "2026-08-15", 1), "not in the expected format"),
+        (OVERVIEW.replace("task-9-on-2026-08-13", "task-9-on-2026-13-45"), "not in the expected"),
+        (
+            pilots_html([("AA", "Pilot Alpha", "Club X", "JS3", "Corsa", "115")]).replace(
+                "<td>115</td>", ""
+            ),
+            "fewer cells than the header",
+        ),
+        (pilots_html([]), "pilots table has no rows"),
+        (daily_html("corsa", 9, "2026-08-13", []), "results table has no rows"),
+        (
+            daily_html("corsa", 9, "2026-08-13", [Row("1.", "AA", "P", "JS3 15m")], turnpoints=""),
+            "task description",
+        ),
+        (
+            daily_html(
+                "corsa",
+                9,
+                "2026-08-13",
+                [Row("1.", "AA", "P", "JS3 15m"), Row("2.", "AA", "Q", "JS3 15m")],
+            ),
+            "repeated competition number",
+        ),
+        (
+            daily_html("corsa", 9, "2026-08-13", [Row("1.", "AA", "P", "JS3 15m", points="lots")]),
+            "unreadable points",
+        ),
+        (CORSA_10.replace('class="result-daily"', 'class="results-new"'), "table the tool cannot"),
+        (
+            task_html("corsa", 10, "2026-08-15")
+            .replace('"qnh": 1014', '"qnh": Infinity')
+            .replace("<tr><td>009START9</td>", "<tr></tr><tr><td>009START9</td>"),
+            "empty row",
+        ),
+    ],
+)
+def test_malformed_pages_are_reported_by_name_and_the_rest_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: str, reason: str
+) -> None:
+    _expect_problem(tmp_path, monkeypatch, page, reason)
+
+
+def test_non_finite_qnh_is_left_empty_not_crashing() -> None:
+    page = task_html("corsa", 10, "2026-08-15").replace('"qnh": 1014', '"qnh": Infinity')
+    detail = parse_page(page).task_detail
+    assert detail is not None and detail.qnh_hpa is None
+
+
+def test_negative_points_are_kept() -> None:
+    page = daily_html("corsa", 9, "2026-08-13", [Row("1.", "AA", "P", "JS3 15m", points="-25")])
+    assert parse_page(page).results[0].points == -25
+
+
+def test_overview_daily_link_to_another_site_is_rejected() -> None:
+    page = OVERVIEW.replace(
+        f'href="/en_gb/{SLUG}/results/corsa/task-9-on-2026-08-13/daily"', 'href="@evil.example/x"'
+    )
+    with pytest.raises(PageError):
+        parse_page(page)
+
+
+def test_saving_the_same_pilots_page_twice_does_not_duplicate(full_inbox: Path) -> None:
+    (full_inbox / "test-2026" / "pages" / "pilots-copy.html").write_text(PILOTS, encoding="utf-8")
+    assert len(build_catalogue(full_inbox).pilots) == 2
+
+
+def test_a_different_second_copy_of_a_results_page_is_reported(full_inbox: Path) -> None:
+    other = CORSA_10.replace("Official results", "Provisional results").replace(
+        "120.00 km/h", "119.00 km/h"
+    )
+    (full_inbox / "test-2026" / "pages" / "zz-corsa10.html").write_text(other, encoding="utf-8")
+    problems = [p.reason for p in build_catalogue(full_inbox).problems]
+    assert any("second, different copy" in p for p in problems)
+
+
+def test_same_cn_with_different_gliders_in_two_classes_is_not_merged(full_inbox: Path) -> None:
+    club_aa = daily_html(
+        "club",
+        10,
+        "2026-08-15",
+        [
+            Row("1.", "TT", "Pilot Tango", "LS 3", handicap="1.065"),
+            Row("2.", "AA", "Someone Else", "ASK 21", handicap="0.9"),
+        ],
+        distance="267.08 km  /  423.44 km  (344.61 km)",
+        turnpoints="009START9 - 000RietiFin",
+        task_info="Assigned Area Task",
+    )
+    (full_inbox / "test-2026" / "pages" / "club10.html").write_text(club_aa, encoding="utf-8")
+    catalogue = build_catalogue(full_inbox)
+    assert all(k.cn != "AA" or k.day != date(2026, 8, 15) for k in catalogue.flights())
+    assert any("cannot be told apart" in p.reason for p in catalogue.problems)
+
+
+def test_a_second_flight_log_for_the_same_flight_is_reported(full_inbox: Path) -> None:
+    (full_inbox / "test-2026" / "igc" / "copy_68F_AA.igc").write_text(
+        igc_text("150826", "JS3", "AA"), encoding="utf-8"
+    )
+    catalogue = build_catalogue(full_inbox)
+    assert len(catalogue.igc_matches) == 1
+    assert any("second flight log" in p.reason for p in catalogue.problems)
+
+
+def test_task_cancelled_only_in_the_overview_is_still_left_out(full_inbox: Path) -> None:
+    title_without_flag = CANCELLED_1.replace(", Task cancelled", "").replace(
+        "Results for", "Official results for"
+    )
+    (full_inbox / "test-2026" / "pages" / "cancelled.html").write_text(
+        title_without_flag, encoding="utf-8"
+    )
+    catalogue = build_catalogue(full_inbox)
+    assert all(key.day != date(2026, 8, 5) for key in catalogue.flights())
+
+
+def test_flights_table_merges_classes_and_results_carry_the_flight_id(full_inbox: Path) -> None:
+    main(["catalogue", str(full_inbox)])
+    with duckdb.connect("data/catalogue/catalogue.duckdb", read_only=True) as con:
+        flights = con.execute("SELECT count(*) FROM flights").fetchone()
+        linked = con.execute(
+            "SELECT count(*) FROM results r JOIN flights f USING (flight_id)"
+        ).fetchone()
+        scales = con.execute("SELECT DISTINCT handicap_scale FROM pilots ORDER BY 1").fetchall()
+    assert flights == (5,) and linked == (5,)
+    assert scales == [("factor",), ("index",)]
+
+
+def test_summary_shows_task_days_per_class(
+    full_inbox: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    main(["catalogue", str(full_inbox)])
+    out = capsys.readouterr().out
+    assert "Corsa: 2 task days, 1 cancelled, 1 without task; 2 daily pages saved" in out
+
+
+def test_files_outside_the_expected_folders_are_mentioned(
+    full_inbox: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (full_inbox / "test-2026" / "loose.html").write_text(OVERVIEW, encoding="utf-8")
+    main(["catalogue", str(full_inbox)])
+    assert "loose.html: not inside pages/, igc/ or downloads/" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "glider",
+    [
+        "LS 3-17",
+        "LS 8-18",
+        "LS8-18",
+        "LS 8-s",
+        "LS6-c18",
+        "ASW 27-18",
+        "ASW 20 CL",
+        "JS3 15/18m",
+        "Etap",
+    ],
+)
+def test_span_variants_are_not_counted_as_15_m(glider: str) -> None:
+    assert wingspan_m(glider) != 15.0
+    assert wingspan_m(glider) is None

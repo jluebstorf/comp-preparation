@@ -59,6 +59,11 @@ def parse_page(html: str) -> ParsedPage:
         return ParsedPage(KIND_PILOTS, contest, pilots=_parse_pilots(soup, contest))
     if soup.select_one("table.task") is not None:
         return ParsedPage(KIND_TASK, contest, task_detail=_parse_task(soup, html, contest))
+    if soup.select_one("ul.task-navigation") is not None:
+        raise PageError(
+            "a results or task page whose table the tool cannot read (maybe saved before it "
+            "finished loading, or SoaringSpot changed its layout)"
+        )
     return ParsedPage(KIND_OTHER_SOARINGSPOT, contest)
 
 
@@ -81,8 +86,16 @@ def _float_or_none(text: str) -> float | None:
     return float(match.group()) if match else None
 
 
+def _parse_date(text: str, fmt: str) -> date:
+    """Messages never echo the cell text: a shifted layout could put a name there."""
+    try:
+        return datetime.strptime(text, fmt).date()
+    except ValueError as error:
+        raise PageError("a date on the page is not in the expected format") from error
+
+
 def _parse_day(text: str) -> date:
-    return datetime.strptime(text, "%Y-%m-%d").date()
+    return _parse_date(text, "%Y-%m-%d")
 
 
 def _parse_contest(soup: BeautifulSoup, html: str) -> Contest:
@@ -188,6 +201,9 @@ def _parse_daily(soup: BeautifulSoup, contest: Contest) -> tuple[TaskDay, list[F
     task_info = _info(soup, "task-info")
     task_type = task_info.split(",")[0].strip() or None
     turnpoints = tuple(t.strip() for t in _info(soup, "task-turnpoints").split(" - ") if t.strip())
+    cancelled = "task cancelled" in title.lower()
+    if not cancelled and (not turnpoints or nominal is None or task_type is None):
+        raise PageError("the task description (turnpoints, distance or type) is missing")
     task_day = TaskDay(
         contest_slug=contest.slug,
         class_slug=class_slug,
@@ -195,7 +211,7 @@ def _parse_daily(soup: BeautifulSoup, contest: Contest) -> tuple[TaskDay, list[F
         task_number=number,
         day=day,
         result_status=title_match["status"].strip().lower() or "not stated",
-        cancelled="task cancelled" in title.lower(),
+        cancelled=cancelled,
         task_type=task_type,
         distance_km=nominal,
         distance_min_km=d_min,
@@ -217,6 +233,11 @@ def _parse_daily(soup: BeautifulSoup, contest: Contest) -> tuple[TaskDay, list[F
     results = [
         _parse_result_row(row, col, task_day, legend, comments) for row in table.select("tbody tr")
     ]
+    if not results and not cancelled:
+        raise PageError("the results table has no rows (maybe saved before it finished loading)")
+    cns = [r.cn.upper() for r in results]
+    if "" in cns or len(set(cns)) != len(cns):
+        raise PageError("the results table has an empty or repeated competition number")
     return task_day, results
 
 
@@ -241,7 +262,11 @@ def _parse_result_row(
     def seconds(name: str) -> int | None:
         node = cell(name)
         value = _cell_value(node) if node is not None else ""
-        return int(value) if value.isdigit() and int(value) > 0 else None
+        if not value or value == "0":
+            return None
+        if not value.isdigit():
+            raise PageError(f"unreadable {name} value in a results row")
+        return int(value)
 
     rank_text = text("#")
     speed = _float_or_none(text("Speed")) if text("Speed") else None
@@ -255,6 +280,8 @@ def _parse_result_row(
     if points_cell is not None:
         notes += [_attr(i, "data-content") for i in points_cell.select("i.penalty-points")]
     points_text = text("Points").replace(",", "")
+    if points_text and not re.fullmatch(r"-?\d+", points_text):
+        raise PageError("unreadable points value in a results row")
     return FlightResult(
         contest_slug=task_day.contest_slug,
         class_slug=task_day.class_slug,
@@ -272,7 +299,7 @@ def _parse_result_row(
         duration_s=seconds("Time"),
         speed_kmh=speed,
         distance_km=_float_or_none(text("Distance")) if text("Distance") else None,
-        points=int(points_text) if points_text.isdigit() else None,
+        points=int(points_text) if points_text else None,
         notes=tuple(dict.fromkeys(n for n in notes if n)),
         igc_path=igc.group(1) if igc else None,
     )
@@ -290,7 +317,10 @@ def _parse_overview(soup: BeautifulSoup, contest: Contest) -> list[OverviewEntry
         class_match = _CLASS_PATH.match(_attr(head, "href"))
         if class_match is None:
             raise PageError(f"unexpected class address: {_attr(head, 'href')!r}")
-        for row in table.select("tbody tr"):
+        rows = table.select("tbody tr")
+        if not rows:
+            raise PageError("a class block in the overview has no days")
+        for row in rows:
             entries.append(_parse_overview_row(row, contest, class_match["cls"], _text(head)))
     return entries
 
@@ -299,7 +329,7 @@ def _parse_overview_row(row: Tag, contest: Contest, class_slug: str, name: str) 
     cells = row.find_all("td", recursive=False)
     if not cells:
         raise PageError("an empty row in the overview")
-    day = datetime.strptime(_text(cells[0]), "%d/%m/%Y").date()
+    day = _parse_date(_text(cells[0]), "%d/%m/%Y")
     if len(cells) > 1 and "no-task" in (cells[1].get("class") or []):
         return OverviewEntry(contest.slug, class_slug, name, day, None, True, False, None, None)
     links = {_text(a): _attr(a, "href") for a in row.select("a")}
@@ -311,6 +341,9 @@ def _parse_overview_row(row: Tag, contest: Contest, class_slug: str, name: str) 
     _, number, link_day = _task_identity(reference, contest)
     if link_day != day:
         raise PageError(f"overview row date {day} does not match its link date {link_day}")
+    for other in (daily, task_link):
+        if other is not None and _task_identity(other, contest)[1:] != (number, day):
+            raise PageError(f"overview row for {day} has links to different tasks")
     cancelled = len(cells) > 1 and "cancelled" in (cells[1].get("class") or [])
     return OverviewEntry(
         contest.slug, class_slug, name, day, number, False, cancelled, daily, task_link
@@ -330,8 +363,13 @@ def _parse_pilots(soup: BeautifulSoup, contest: Contest) -> list[PilotEntry]:
         raise PageError(f"pilots table has unexpected columns {headers}")
     pilots = []
     for row in table.select("tbody tr"):
-        cn, pilot, club, glider, cls, handicap = (_text(td) for td in row.find_all("td")[:6])
+        cells = row.find_all("td")
+        if len(cells) < len(needed):
+            raise PageError("a row in the pilots table has fewer cells than the header")
+        cn, pilot, club, glider, cls, handicap = (_text(td) for td in cells[: len(needed)])
         pilots.append(PilotEntry(contest.slug, cls, cn, pilot, club, glider, handicap))
+    if not pilots:
+        raise PageError("the pilots table has no rows (maybe saved before it finished loading)")
     return pilots
 
 
@@ -356,7 +394,12 @@ def _parse_task(soup: BeautifulSoup, html: str, contest: Contest) -> TaskDetail:
     path = _active_tab_path(soup)
     class_slug, number, day = _task_identity(path, contest)
     data = _task_json(html)
-    zones = [_text(row.find_all("td")[-1]) for row in soup.select("table.task tbody tr")]
+    zones = []
+    for row in soup.select("table.task tbody tr"):
+        cells = row.find_all("td")
+        if not cells:
+            raise PageError("an empty row in the task table")
+        zones.append(_text(cells[-1]))
     raw_points = data.get("task_points")
     if not isinstance(raw_points, list) or not raw_points:
         raise PageError("the task data has no turnpoints")
@@ -369,13 +412,19 @@ def _parse_task(soup: BeautifulSoup, html: str, contest: Contest) -> TaskDetail:
             lon = math.degrees(float(raw["longitude"]))
         except (KeyError, TypeError, ValueError) as error:
             raise PageError("a turnpoint in the task data has no valid coordinates") from error
+        if not (
+            math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180
+        ):
+            raise PageError("a turnpoint in the task data has impossible coordinates")
         elevation = raw.get("elevation")
         points.append(
             TaskPoint(
                 name=str(raw.get("name", "")),
                 lat_deg=lat,
                 lon_deg=lon,
-                elevation_m=float(elevation) if isinstance(elevation, int | float) else None,
+                elevation_m=float(elevation)
+                if isinstance(elevation, int | float) and math.isfinite(elevation)
+                else None,
                 point_type=str(raw.get("type", "")),
                 zone=zones[index] if index < len(zones) else "",
             )
@@ -391,7 +440,7 @@ def _parse_task(soup: BeautifulSoup, html: str, contest: Contest) -> TaskDetail:
         task_number=number,
         day=day,
         task_path=path,
-        qnh_hpa=int(qnh) if isinstance(qnh, int | float) and qnh else None,
+        qnh_hpa=int(qnh) if isinstance(qnh, int | float) and math.isfinite(qnh) and qnh else None,
         no_start_before=str(no_start) if no_start else None,
         notes=notes,
         inactive_airspaces=_text(soup.select_one("div.task-excluded-airspaces strong")) or None,

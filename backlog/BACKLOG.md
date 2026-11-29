@@ -39,6 +39,7 @@ top", or "what's next?", or edit this file directly on GitHub.
 - [ ] B-016 · Start strategy analysis (start time/height, gaggles) · M · value: medium
 - [ ] B-017 · Final glide analysis (where pilots started final glide, margins) · S · value: medium
 - [ ] B-027 · Final glide along the ridges: when can you safely start a final glide that follows the ridge (ridge lift, landables along the way) even if the straight-line glide doesn't work yet · M · value: high · risk: reliability (safety) · related B-017, B-024 · PO idea 2026-11-29
+- [ ] B-028 · Catalogue polish (review minors, spec 001): find `data/` from the repository root instead of the current folder; group the missing-pages checklist under headings per competition and class; tests for DNS/disqualified statuses and a table-by-table determinism check · S · value: low
 - [ ] B-018 · Nightly update workflow during the WGC (forecast → analog days → refreshed files) · M · value: medium
 - [ ] B-024 · Wind/ridge layer: which slopes work in which wind direction and strength · M · value: medium
 - [ ] B-025 · Forecast check: past forecasts vs what actually happened in Rieti · M · value: medium
