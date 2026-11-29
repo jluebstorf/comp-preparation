@@ -29,10 +29,9 @@ jobs:
       # its macOS builds install only into GitHub's own runner layout (/Users/runner).
       - name: Python 3.9+ available
         run: python3 -c 'import sys; assert sys.version_info >= (3, 9), sys.version; print(sys.version)'
-      # --- Stack setup (added during /kickoff), e.g.:
-      # - uses: actions/setup-node@v4
-      #   with: { node-version: "lts/*", cache: "npm" }
-      # - run: npm ci
+      # Stack setup (ADR-0005): uv installs into the user's folders, so it works on a
+      # self-hosted Mac as well as on GitHub-hosted runners. uv provides Python 3.12+.
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - name: Run quality gate
         # Identity for the test repositories via the environment, never `git config --global`:
         # on a self-hosted runner that would overwrite the machine owner's own git settings.

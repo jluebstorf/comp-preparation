@@ -23,11 +23,24 @@ python3 -m unittest discover -s tests/hooks -q
 step "Template structure validation"
 python3 scripts/validate_template.py
 
-# --- Application checks (added during /kickoff) ------------------------------
-# step "Format check";   <e.g. npx prettier --check . | ruff format --check .>
-# step "Lint";           <e.g. npx eslint . --max-warnings=0 | ruff check .>
-# step "Type check";     <e.g. npx tsc --noEmit | pyright>
-# step "Tests";          <e.g. npx vitest run --coverage | pytest --cov --cov-fail-under=70>
-# step "Dependency audit"; <e.g. npm audit --audit-level=high | pip-audit>
+# --- Application checks (Python, ADR-0005) ------------------------------------
+command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/"; exit 1; }
+uv sync --locked --quiet
+
+step "Format check"
+uv run ruff format --check .
+
+step "Lint"
+uv run ruff check .
+
+step "Type check"
+uv run mypy
+
+step "Tests (unit + guardrails, coverage >= 85%)"
+uv run pytest -q
+
+step "Dependency audit"
+uv export --locked --format requirements-txt --no-hashes --no-emit-project --quiet > "${TMPDIR:-/tmp}/comp-prep-reqs.txt"
+uv run pip-audit --strict --disable-pip --no-deps -r "${TMPDIR:-/tmp}/comp-prep-reqs.txt"
 
 printf '\n\033[32m✔ All checks passed.\033[0m\n'
