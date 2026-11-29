@@ -9,6 +9,7 @@ from pathlib import Path
 from comp_prep import __version__
 
 DATA_DIR = Path("data")
+CHECKED_LIST = Path("landables") / "checked.csv"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -52,6 +53,22 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="flight log file names (e.g. 68F_TM.igc) to put on the SeeYou comparison page",
     )
+    geo = commands.add_parser(
+        "geo", help="load terrain, airspace, turnpoints and landable fields; list suspicious fields"
+    )
+    geo.add_argument("inbox", nargs="?", type=Path, default=DATA_DIR / "inbox")
+    geo.add_argument("--out", type=Path, default=DATA_DIR / "geo")
+    geo.add_argument("--cup", type=Path, help="organisers' waypoint file (default: newest)")
+    geo.add_argument("--airspace", type=Path, help="organisers' OpenAir file (default: newest)")
+    geo.add_argument(
+        "--checked",
+        type=Path,
+        default=CHECKED_LIST,
+        help=f"your list of checked landable fields (default: {CHECKED_LIST})",
+    )
+    geo.add_argument(
+        "--offline", action="store_true", help="never download; use only terrain tiles on disk"
+    )
     return parser
 
 
@@ -61,7 +78,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_catalogue(args.inbox, args.out, args.wingspan)
     if args.command == "flights":
         return run_flights(args.inbox, args.out, args.compare or [])
-    print("comp-prep is set up. Commands: catalogue, flights (see comp-prep --help).")
+    if args.command == "geo":
+        return run_geo_command(args)
+    print("comp-prep is set up. Commands: catalogue, flights, geo (see comp-prep --help).")
     return 0
 
 
@@ -162,6 +181,23 @@ def run_flights(inbox: Path, out: Path, compare: list[str]) -> int:
         write_compare_page(chosen, out / "compare.html")
         print(f"Comparison page: {out / 'compare.html'}")
     return exit_code
+
+
+def run_geo_command(args: argparse.Namespace) -> int:
+    from comp_prep.geo.run import run_geo
+
+    if not args.out.resolve().is_relative_to(DATA_DIR.resolve()):
+        print(f"Refusing to write outside {DATA_DIR}/: the database and terrain stay local.")
+        return 2
+    return run_geo(
+        inbox=args.inbox,
+        out=args.out,
+        checked_path=args.checked,
+        cup=args.cup,
+        airspace=args.airspace,
+        offline=args.offline,
+        terrain_dir=DATA_DIR / "terrain",
+    )
 
 
 if __name__ == "__main__":  # pragma: no cover
