@@ -160,6 +160,19 @@ produces preparation material and files for the LX9070. See `docs/product/brief.
 1. Install uv once: `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`).
 2. In the repository folder: `uv sync`, then `uv run comp-prep --version`.
 
+### Build the competition catalogue (spec 001)
+1. Save SoaringSpot pages in your browser into `data/inbox/<competition>/pages/` (one folder per
+   competition, e.g. `data/inbox/cim-2026/`): the Tasks & results overview, the Pilots page, each
+   Daily results page and, once per distinct task, the Task page. File names don't matter.
+2. Download flight logs into `data/inbox/<competition>/igc/` and **keep SoaringSpot's file names**
+   (e.g. `68F_LEO.igc`); the tool matches them by that name.
+3. Run `uv run comp-prep catalogue` (add `--wingspan 15` to count and list only 15 m gliders).
+4. Read the summary. Open `data/catalogue/missing.html` for clickable links to what is still
+   missing. Fix any file listed under "SKIPPED"; the command fails while any file is skipped.
+
+The catalogue is `data/catalogue/catalogue.duckdb`. It is rebuilt from the inbox on every run, so
+adding pages never creates duplicates. The tool never connects to the internet.
+
 ### Test
 `scripts/verify` runs everything: format, lint, type check, tests (coverage ≥ 85%) and the
 dependency audit.

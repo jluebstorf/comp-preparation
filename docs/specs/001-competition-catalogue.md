@@ -1,7 +1,7 @@
 # Spec 001 · Competition catalogue from saved SoaringSpot pages
 
 - **Backlog item**: B-002
-- **Status**: Confirmed by PO (2026-11-29)
+- **Status**: Confirmed by PO (2026-11-29) → Built (2026-11-29)
 - **Size**: M
 
 ## Summary (plain language)
@@ -139,3 +139,18 @@ The tool recognises each page's type by its content, so pages need no renaming o
 ## Test mapping (filled in after build)
 | AC | Test(s) | Status |
 |---|---|---|
+| AC1 | `test_overview_lists_every_class_and_day_including_no_task_and_cancelled` | ✅ |
+| AC2 | `test_pilots_page_gives_class_cn_glider_and_handicap`, `test_handicaps_of_different_scales_are_stored_with_their_scale` | ✅ |
+| AC3 | `test_daily_page_gives_task_and_every_flight_row`, `test_aat_distance_gives_nominal_min_and_max_and_penalty_note`, `test_cancelled_task_is_recorded_and_left_out_of_flight_counts`, `test_task_page_gives_coordinates_in_degrees_and_notes` | ✅ |
+| AC4 | `test_missing_page_lists_unsaved_daily_pages_as_links`, `test_one_task_page_covers_classes_that_flew_the_same_task` | ✅ |
+| AC5 | `test_summary_prints_counts_and_no_names` | ✅ |
+| AC6 | `test_rerun_with_more_pages_adds_without_duplicates` | ✅ |
+| AC7 | `test_cloudflare_page_and_foreign_files_are_listed_and_fail_the_run`, `test_results_table_with_missing_columns_is_rejected`, `test_unused_soaringspot_page_is_a_notice_not_a_failure` | ✅ |
+| AC8 | `test_output_outside_data_folder_is_refused`, `test_all_outputs_are_written_under_data`, `test_summary_prints_counts_and_no_names` | ✅ |
+| AC9 | `test_catalogue_makes_no_network_requests` | ✅ |
+| AC10 | `test_igc_file_is_matched_by_soaringspot_name_and_header`, `test_igc_with_empty_competition_id_is_matched_from_the_file_name`, `test_igc_files_that_cannot_be_matched_are_listed_not_guessed`, `test_igc_with_a_different_glider_is_matched_with_a_warning`, `test_soaringspot_igc_names_decode_month_and_day` | ✅ |
+| AC11 | `test_wingspan_is_read_from_the_name_or_left_unknown`, `test_wingspan_filter_limits_counts_and_lists_unknown_gliders` | ✅ |
+
+Also checked by hand against the PO's real saved pages (CIM 2025/2026, CCR 2026) and two real
+IGC files: all pages read, both flight logs matched (one has an empty competition number in its
+header and was matched from the file name).

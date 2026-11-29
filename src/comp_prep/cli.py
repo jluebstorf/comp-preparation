@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Sequence
+from pathlib import Path
 
 from comp_prep import __version__
+
+DATA_DIR = Path("data")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -14,13 +17,74 @@ def build_parser() -> argparse.ArgumentParser:
         description="Analyse past Rieti gliding competitions (personal use only).",
     )
     parser.add_argument("--version", action="version", version=f"comp-prep {__version__}")
+    commands = parser.add_subparsers(dest="command")
+    catalogue = commands.add_parser(
+        "catalogue",
+        help="build the competition catalogue from saved SoaringSpot pages and flight logs",
+    )
+    catalogue.add_argument(
+        "inbox",
+        nargs="?",
+        type=Path,
+        default=DATA_DIR / "inbox",
+        help="folder with one sub-folder per competition (default: data/inbox)",
+    )
+    catalogue.add_argument(
+        "--wingspan",
+        type=float,
+        default=None,
+        help="limit flight counts and the missing-logs list to gliders of this span, e.g. 15",
+    )
+    catalogue.add_argument(
+        "--out",
+        type=Path,
+        default=DATA_DIR / "catalogue",
+        help="output folder; must be inside data/ (default: data/catalogue)",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    build_parser().parse_args(argv)
-    print("comp-prep is set up. No analysis commands yet; see backlog/BACKLOG.md.")
+    args = build_parser().parse_args(argv)
+    if args.command == "catalogue":
+        return run_catalogue(args.inbox, args.out, args.wingspan)
+    print("comp-prep is set up. Commands: catalogue (see comp-prep --help).")
     return 0
+
+
+def run_catalogue(inbox: Path, out: Path, wingspan: float | None) -> int:
+    # Imported here so `comp-prep --version` stays fast.
+    from comp_prep.catalogue.builder import GliderFilter, build_catalogue, missing_report
+    from comp_prep.catalogue.report import summary_lines, write_missing_page
+    from comp_prep.catalogue.store import write_catalogue
+
+    data_root = DATA_DIR.resolve()
+    if not out.resolve().is_relative_to(data_root):
+        print(
+            f"Refusing to write outside {DATA_DIR}/: pilot data must stay in the git-ignored "
+            "data folder."
+        )
+        return 2
+    if not inbox.is_dir():
+        inbox.mkdir(parents=True, exist_ok=True)
+        print(
+            f"Created {inbox}/. Put one folder per competition in it, e.g. "
+            f"{inbox}/cim-2026/ with sub-folders pages/, igc/ and downloads/."
+        )
+        return 0
+    for competition in (p for p in inbox.iterdir() if p.is_dir()):
+        for sub in ("pages", "igc", "downloads"):
+            (competition / sub).mkdir(exist_ok=True)
+
+    catalogue = build_catalogue(inbox)
+    glider_filter = GliderFilter(wingspan)
+    missing = missing_report(catalogue, glider_filter)
+    write_catalogue(catalogue, out / "catalogue.duckdb")
+    write_missing_page(catalogue, missing, out / "missing.html", glider_filter)
+    for line in summary_lines(catalogue, glider_filter, missing):
+        print(line)
+    print(f"Catalogue written to {out / 'catalogue.duckdb'}; checklist: {out / 'missing.html'}")
+    return 1 if catalogue.problems else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

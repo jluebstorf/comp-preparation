@@ -1,0 +1,64 @@
+"""Wingspan of a glider from the type name shown on SoaringSpot.
+
+An explicit span in the name ("JS3 15m", "Ventus cM 17,6m") always wins. Otherwise a small table
+of well-known types is used. Types whose span cannot be told from the name (e.g. "Ventus-2c",
+which exists as 15 m and 18 m) return ``None`` so the PO classifies them; nothing is guessed.
+"""
+
+from __future__ import annotations
+
+import re
+
+_EXPLICIT = re.compile(r"(?<![\d.,])(\d{2}(?:[.,]\d)?)\s*m\b", re.IGNORECASE)
+
+# Checked in order: more specific prefixes first. None = ambiguous from the name alone.
+_KNOWN: tuple[tuple[str, float | None], ...] = (
+    ("asw20l", None),  # 15 m or 16.6 m with tip extensions
+    ("ventus2c", None),
+    ("discus2c", None),
+    ("asg29", None),
+    ("ls10", None),
+    ("dg800", None),
+    ("lak17", None),
+    ("ls3", 15.0),
+    ("ls4", 15.0),
+    ("ls6", 15.0),
+    ("ls8", 15.0),
+    ("ls1", 15.0),
+    ("asw19", 15.0),
+    ("asw20", 15.0),
+    ("asw24", 15.0),
+    ("asw27", 15.0),
+    ("asw28", 15.0),
+    ("ventus2a", 15.0),
+    ("ventus2b", 15.0),
+    ("discus2a", 15.0),
+    ("discus2b", 15.0),
+    ("discuscs", 15.0),
+    ("discusa", 15.0),
+    ("discusb", 15.0),
+    ("diana2", 15.0),
+    ("std cirrus", 15.0),
+    ("stdcirrus", 15.0),
+    ("pegase", 15.0),
+    ("arcus", 20.0),
+    ("duodiscus", 20.0),
+    ("janusc", 18.2),
+    ("antares", None),
+    ("nimbus4", 26.5),
+    ("eta", 30.9),
+)
+
+
+def wingspan_m(glider: str) -> float | None:
+    """Return the wingspan in metres, or None if it cannot be told from the type name."""
+    explicit = _EXPLICIT.search(glider)
+    if explicit:
+        return float(explicit.group(1).replace(",", "."))
+    if re.search(r"\bmini\b", glider, re.IGNORECASE) and "lak 17" in glider.lower():
+        return 15.0
+    key = re.sub(r"[^a-z0-9]", "", glider.lower())
+    for prefix, span in _KNOWN:
+        if key.startswith(prefix.replace(" ", "")):
+            return span
+    return None
