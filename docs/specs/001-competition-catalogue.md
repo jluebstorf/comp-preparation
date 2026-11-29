@@ -137,6 +137,11 @@ The tool recognises each page's type by its content, so pages need no renaming o
   then a Club class as fallback (Club classes also admit e.g. 17 m gliders). In mixed classes
   (Corsa, Open) unclear names stay "please classify". Stored as `flights.wingspan_m` with
   `wingspan_source` (class / name / type).
+- Practice days (SoaringSpot "practice-N") are read and stored with negative task numbers
+  (practice 1 = -1); they are kept out of result statistics but their flights stay available.
+- Flight logs are matched by SoaringSpot's file name and date. A different CN or glider name typed
+  into the logger is stored as a note (`igc_files.notes`), not a rejection: real data showed
+  loggers often carry another glider's CN or free-text glider names (PO data, 2026-11-29).
 - Handicaps are stored with their scale (`factor` or `index`); index values from different classes
   may come from different lists, so compare handicaps only within one class.
 

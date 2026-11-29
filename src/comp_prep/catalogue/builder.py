@@ -61,9 +61,14 @@ class FlightKey:
 
 @dataclass(frozen=True)
 class IgcMatch:
+    """``warning``: something the PO should look at. ``notes``: expected, harmless differences
+    (loggers are set up by pilots: glider names are free text, the CN may be from another
+    glider or contest); kept in the database, only counted in the summary."""
+
     file: str
     key: FlightKey
     warning: str | None
+    notes: tuple[str, ...] = ()
 
 
 @dataclass
@@ -96,8 +101,8 @@ class Catalogue:
         flown = []
         for result in self.results.values():
             key = (result.contest_slug, result.class_slug, result.task_number)
-            if key not in self.task_days or self.is_cancelled(*key):
-                continue
+            if key not in self.task_days or self.is_cancelled(*key) or result.task_number < 0:
+                continue  # practice days (negative numbers) are not scored
             if result.status in {"did_not_fly", "did_not_start"}:
                 continue
             flown.append(result)
@@ -434,15 +439,11 @@ def _match_one(
             Problem(name, f"the file name says {name_day} but the log says {header.flight_date}")
         )
         return
+    notes: list[str] = []
     if header.competition_id and header.competition_id != parsed_name.cn:
-        catalogue.problems.append(
-            Problem(
-                name,
-                f"the file name says competition number {parsed_name.cn} but the log says "
-                f"{header.competition_id}",
-            )
-        )
-        return
+        # SoaringSpot's file name comes from the results row it was downloaded from; the CN in
+        # the logger is typed by the pilot and is often left from another glider or contest.
+        notes.append(f"logger competition number {header.competition_id}")
     key = FlightKey(contest.slug, name_day, parsed_name.cn)
     results = all_results.get(key)
     if not results:
@@ -454,14 +455,12 @@ def _match_one(
             )
         )
         return
-    warning = None
     if not _gliders_agree(header.glider_type, results):
-        warning = f"glider in the log ({header.glider_type}) differs from the results page"
+        notes.append(f"logger glider name {header.glider_type}")
+    warning = None
     if key not in flights:
-        warning = (warning + "; " if warning else "") + (
-            "the result for this flight is on a cancelled day or marked did-not-fly"
-        )
-    catalogue.igc_matches.append(IgcMatch(name, key, warning))
+        warning = "this flight is on a cancelled or practice day, or marked did-not-fly/start"
+    catalogue.igc_matches.append(IgcMatch(name, key, warning, tuple(notes)))
 
 
 # --- filters and missing lists --------------------------------------------------------------------

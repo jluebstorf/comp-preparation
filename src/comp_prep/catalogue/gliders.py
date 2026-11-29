@@ -48,6 +48,7 @@ _KNOWN: tuple[tuple[str, float | None], ...] = (
     ("duodiscus", 20.0),
     ("janusc", 20.0),
     ("janus", 18.2),
+    ("antares18", 18.0),
     ("antares", None),
     ("nimbus4", 26.5),
     ("eta", 30.9),

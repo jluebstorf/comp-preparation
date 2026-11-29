@@ -36,7 +36,7 @@ class PageError(ValueError):
 
 _TASK_PATH = re.compile(
     r"^/[a-z_]+/(?P<contest>[^/]+)/(?:results|tasks)/(?P<cls>[^/]+)/"
-    r"task-(?P<num>\d+)-on-(?P<day>\d{4}-\d{2}-\d{2})(?:/(?:daily|total))?$"
+    r"(?P<kind>task|practice)-(?P<num>\d+)-on-(?P<day>\d{4}-\d{2}-\d{2})(?:/(?:daily|total))?$"
 )
 _CLASS_PATH = re.compile(r"^/[a-z_]+/[^/]+/results/(?P<cls>[^/]+)$")
 _IGC_HREF = re.compile(r'href="(/[a-z_]+/download-contest-flight/[0-9-]+)\?dl=1"')
@@ -128,7 +128,9 @@ def _task_identity(path: str, contest: Contest) -> tuple[str, int, date]:
         raise PageError(f"unexpected task address on the page: {path!r}")
     if match["contest"] != contest.slug:
         raise PageError("the task address belongs to a different competition than the header")
-    return match["cls"], int(match["num"]), _parse_day(match["day"])
+    # Practice days get negative numbers (practice 1 -> -1) so they never collide with tasks.
+    number = int(match["num"]) * (-1 if match["kind"] == "practice" else 1)
+    return match["cls"], number, _parse_day(match["day"])
 
 
 # --- daily results -------------------------------------------------------------------------------
@@ -333,7 +335,9 @@ def _parse_overview_row(row: Tag, contest: Contest, class_slug: str, name: str) 
     if len(cells) > 1 and "no-task" in (cells[1].get("class") or []):
         return OverviewEntry(contest.slug, class_slug, name, day, None, True, False, None, None)
     links = {_text(a): _attr(a, "href") for a in row.select("a")}
-    task_link = next((href for label, href in links.items() if label.startswith("Task")), None)
+    task_link = next(
+        (href for label, href in links.items() if label.startswith(("Task", "Practice"))), None
+    )
     daily = links.get("Daily")
     reference = task_link or daily
     if reference is None:

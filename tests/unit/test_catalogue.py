@@ -353,7 +353,6 @@ def test_igc_with_empty_competition_id_is_matched_from_the_file_name(full_inbox:
         ("flight.igc", igc_text("150826", "JS3", "AA"), "file name is not SoaringSpot's"),
         ("68F_ZZ.igc", igc_text("150826", "JS3", "ZZ"), "no result for ZZ on 2026-08-15"),
         ("68E_AA.igc", igc_text("150826", "JS3", "AA"), "the file name says 2026-08-14"),
-        ("68F_CC.igc", igc_text("150826", "JS3", "XX"), "competition number CC but the log"),
         ("58F_AA.igc", igc_text("150825", "JS3", "AA"), "does not fit 2026"),
         ("68F_BB.igc", "garbage", "not an IGC file"),
     ],
@@ -368,13 +367,16 @@ def test_igc_files_that_cannot_be_matched_are_listed_not_guessed(
     assert file_name not in {m.file.rsplit("/", 1)[-1] for m in catalogue.igc_matches}
 
 
-def test_igc_with_a_different_glider_is_matched_with_a_warning(full_inbox: Path) -> None:
+def test_logger_glider_and_cn_differences_are_notes_not_rejections(full_inbox: Path) -> None:
+    # Real data: loggers often carry another CN ("5" for "I5") or a free-text glider name.
     (full_inbox / "test-2026" / "igc" / "68F_CC.igc").write_text(
-        igc_text("150826", "ASK 21", "CC"), encoding="utf-8"
+        igc_text("150826", "Ventus2/15m", "XX"), encoding="utf-8"
     )
     catalogue = build_catalogue(full_inbox)
-    warnings = {m.key.cn: m.warning for m in catalogue.igc_matches}
-    assert warnings["CC"] is not None and "differs" in warnings["CC"]
+    match = next(m for m in catalogue.igc_matches if m.key.cn == "CC")
+    assert match.warning is None
+    assert match.notes == ("logger competition number XX", "logger glider name Ventus2/15m")
+    assert not any("68F_CC" in p.file for p in catalogue.problems)
 
 
 def test_soaringspot_igc_names_decode_month_and_day() -> None:
@@ -401,6 +403,7 @@ def test_soaringspot_igc_names_decode_month_and_day() -> None:
         ("ASH 25E 26,4m 790kg", 26.4),
         ("Arcus 20 M", 20.0),
         ("ASH 26E", 18.0),
+        ("Antares 18T", 18.0),
         ("Ventus-2c", None),
         ("ASW 20 L", None),
         ("JS1B EVO", None),
@@ -666,3 +669,16 @@ def test_empty_competition_folders_build_an_empty_catalogue(
     assert "Competitions: 0" in out
     assert Path("data/catalogue/catalogue.duckdb").is_file()
     assert (tmp_path / "data" / "inbox" / "cim-2026" / "pages").is_dir()
+
+
+# Real data 2026-11-29: practice days ("practice-1-on-...") ------------------------------------
+
+
+def test_practice_day_is_read_and_kept_out_of_result_statistics(full_inbox: Path) -> None:
+    practice = daily_html("corsa", 1, "2026-08-04", [Row("1.", "AA", "Pilot Alpha", "JS3 15m")])
+    practice = practice.replace("task-1-on-2026-08-04", "practice-1-on-2026-08-04")
+    (full_inbox / "test-2026" / "pages" / "practice.html").write_text(practice, encoding="utf-8")
+    catalogue = build_catalogue(full_inbox)
+    assert not catalogue.problems
+    assert catalogue.task_days[(SLUG, "corsa", -1)].day == date(2026, 8, 4)
+    assert all(key.day != date(2026, 8, 4) for key in catalogue.flights())

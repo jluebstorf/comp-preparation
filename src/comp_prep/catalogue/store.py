@@ -48,7 +48,7 @@ CREATE TABLE task_notes (contest_slug VARCHAR, class_slug VARCHAR, task_number I
     day DATE, qnh_hpa INTEGER, no_start_before VARCHAR, inactive_airspaces VARCHAR,
     notes VARCHAR[]);
 CREATE TABLE igc_files (file VARCHAR, contest_slug VARCHAR, day DATE, cn VARCHAR,
-    warning VARCHAR);
+    warning VARCHAR, notes VARCHAR[]);
 """
 
 
@@ -219,7 +219,7 @@ def write_catalogue(catalogue: Catalogue, path: Path) -> None:
             con,
             "igc_files",
             [
-                [m.file, m.key.contest_slug, m.key.day, m.key.cn, m.warning]
+                [m.file, m.key.contest_slug, m.key.day, m.key.cn, m.warning, list(m.notes)]
                 for m in catalogue.igc_matches
             ],
         )

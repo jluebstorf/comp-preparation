@@ -55,9 +55,17 @@ def summary_lines(
             "  Gliders whose wingspan cannot be told from the name (not counted, please "
             "classify): " + ", ".join(sorted(missing.unknown_gliders))
         )
+    cn_notes = sum(any("competition number" in n for n in m.notes) for m in catalogue.igc_matches)
+    glider_notes = sum(any("glider name" in n for n in m.notes) for m in catalogue.igc_matches)
+    if cn_notes or glider_notes:
+        lines.append(
+            f"  Flight logs whose logger shows a different competition number: {cn_notes}, "
+            f"glider name: {glider_notes} (normal, loggers are set up by pilots; matched by "
+            "SoaringSpot's file name; details in the database)"
+        )
     warnings = [m for m in catalogue.igc_matches if m.warning]
     if warnings:
-        lines.append("  Flight logs matched with a warning:")
+        lines.append("  Flight logs not used for results (kept for later analysis):")
         lines += [f"    - {m.file}: {m.warning}" for m in warnings]
     if catalogue.notices:
         lines.append("  Files not used:")
@@ -77,12 +85,15 @@ def _class_lines(
     flown: Counter[str] = Counter()
     cancelled: Counter[str] = Counter()
     no_task: Counter[str] = Counter()
+    practice: Counter[str] = Counter()
     for entry in catalogue.overview.values():
         if entry.contest_slug != slug:
             continue
         names[entry.class_slug] = entry.class_name
         if entry.no_task:
             no_task[entry.class_slug] += 1
+        elif entry.task_number is not None and entry.task_number < 0:
+            practice[entry.class_slug] += 1
         elif entry.task_number is not None and catalogue.is_cancelled(
             slug, entry.class_slug, entry.task_number
         ):
@@ -98,7 +109,9 @@ def _class_lines(
     for class_slug in sorted(names):
         overview = (
             f"{flown[class_slug]} task days, {cancelled[class_slug]} cancelled, "
-            f"{no_task[class_slug]} without task; "
+            f"{no_task[class_slug]} without task"
+            + (f", {practice[class_slug]} practice" if practice[class_slug] else "")
+            + "; "
             if class_slug in flown or class_slug in cancelled or class_slug in no_task
             else "overview page not saved; "
         )
@@ -107,6 +120,12 @@ def _class_lines(
             f"{results_by_class[(slug, class_slug)]} results counted"
         )
     return lines
+
+
+def _task_label(number: int | None) -> str:
+    if number is None:
+        return "no task"
+    return f"practice {-number}" if number < 0 else f"task {number}"
 
 
 def _link(path: str, label: str, suffix: str = "") -> str:
@@ -141,7 +160,7 @@ def write_missing_page(
             continue
         label = (
             f"{names.get(entry.contest_slug, entry.contest_slug)} · {entry.class_name} · "
-            f"task {entry.task_number} · {entry.day:%d %b %Y}"
+            f"{_task_label(entry.task_number)} · {entry.day:%d %b %Y}"
         )
         parts.append(f"<li>{_link(entry.daily_path, label)} → pages/</li>")
     parts.append("</ul>")
@@ -155,7 +174,7 @@ def write_missing_page(
             continue
         label = (
             f"{names.get(entry.contest_slug, entry.contest_slug)} · {entry.class_name} · "
-            f"task {entry.task_number} · {entry.day:%d %b %Y}"
+            f"{_task_label(entry.task_number)} · {entry.day:%d %b %Y}"
         )
         parts.append(f"<li>{_link(entry.task_path, label)} → pages/</li>")
     parts.append("</ul>")
