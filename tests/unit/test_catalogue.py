@@ -400,6 +400,7 @@ def test_soaringspot_igc_names_decode_month_and_day() -> None:
         ("Ventus cM 17,6m towed", 17.6),
         ("ASH 25E 26,4m 790kg", 26.4),
         ("Arcus 20 M", 20.0),
+        ("ASH 26E", 18.0),
         ("Ventus-2c", None),
         ("ASW 20 L", None),
         ("JS1B EVO", None),
