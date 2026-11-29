@@ -31,26 +31,26 @@ useful band: stop climbing and go"**. Safety comes first.
 | Weather history | ERA5 (Copernicus / Open-Meteo), Pratica di Mare soundings, METARs, comp daily briefings | Coarse in the mountains, so it is combined with the next row |
 | Weather from flights | Derived: cloudbase from thermal tops, climb strength, wind from circling drift | The most accurate local "sensor" |
 
-## Phases and milestones
+## Phases (in order; no fixed dates. We build as fast as practical)
 
-### Phase 0: Foundations (December 2026)
+### Phase 0: Foundations
 - Confirm the brief, choose the stack (ADR), set up the project skeleton and the quality gate.
 - **Outcome:** an empty but running project, with `scripts/verify` green.
 
-### Phase 1: Data collection (December 2026 – January 2027)
+### Phase 1: Data collection
 - Catalogue every Rieti competition, class, task day and flight (with glider and handicap).
 - Download tasks and IGC files into `data/raw/` (git-ignored).
 - Load terrain, airfields, airspace and the landables list.
 - **Outcome:** a local database of all flights and tasks, plus a summary ("N days, M flights, by class and year").
 
-### Phase 2: Flight processing (January 2027)
+### Phase 2: Flight processing
 - Parse IGC files and clean up altitude (pressure vs GPS, consistent reference).
 - Split each flight into climbs and glides: climb rate, height gained, glide ratio achieved, speed.
 - Estimate wind from circling drift, and cloudbase and climb strength for each day and area.
 - Mark outlandings and low points.
 - **Outcome:** per-flight and per-day statistics, checked against a few flights in SeeYou.
 
-### Phase 3: Safety heights for key crossings (February 2027): **MVP core**
+### Phase 3: Safety heights for key crossings (**MVP core**)
 - Define the 5–10 key sections, e.g. Terminillo, Gran Sasso, Sibillini / Norcia, Velino–Sirente,
   Val Roveto, the passes toward Foligno.
 - For each section, calculate the **minimum safe height** from terrain, the polar, wind, the safety
@@ -60,7 +60,7 @@ useful band: stop climbing and go"**. Safety comes first.
 - **Outcome:** a section card for each crossing: min safe / typical fast / top of useful band, with
   assumptions and sample size.
 
-### Phase 4: Maps and day types (March 2027)
+### Phase 4: Maps and day types
 - Hotspot map (thermals by time of day and wind direction), outlanding and low-save clusters, danger zones
   (lee areas, firefighting exclusion zones, airspace).
 - Classify each past day (wind, cloudbase, climb strength, sea-breeze/convergence) and search for
@@ -68,12 +68,12 @@ useful band: stop climbing and go"**. Safety comes first.
 - Task-setting patterns: which turnpoints and areas are used in which weather, task lengths, AAT vs racing.
 - **Outcome:** a local map viewer with layers, plus an analog-day search.
 
-### Phase 5: Cockpit export (April 2027): **MVP cockpit**
-- Export for the PO's flight computer: checked landables, decision points with min/fast/max
+### Phase 5: Cockpit export (**MVP cockpit**)
+- Export for the **LX9070** (primary) and WeGlide Copilot (if supported): checked landables, decision points with min/fast/max
   heights in the notes, and danger zones as custom airspace.
 - **Outcome:** files loaded in the flight computer and checked on the ground in simulator mode.
 
-### Phase 6: Test and learn (May – July 2027)
+### Phase 6: Test and learn
 - Fly the files on spring flights at home. Load the PO's own flights and compare them with the top pilots
   on similar sections ("where did I lose time?").
 - Adjust the margins from experience. Train in Rieti if possible, and check key landables in person.
@@ -94,4 +94,4 @@ cockpit files. Hotspot maps, day types, task patterns and the comparison with th
 | Too few comparable Club-class flights | Include other classes, normalised by handicap, and mark them as such |
 | SoaringSpot access or terms | Download politely, keep files for private use only, collect the link list via the browser if needed |
 | Coarse weather history in the mountains | Prefer weather reconstructed from the flights themselves |
-| Time pressure before August 2027 | The MVP focuses on safety for the key crossings. Everything else is optional |
+| Time pressure before the WGC | The MVP focuses on safety for the key crossings. Everything else is optional |

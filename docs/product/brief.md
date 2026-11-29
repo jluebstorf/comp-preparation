@@ -22,8 +22,8 @@
   and a list of landable fields, and these are loaded into the flight computer and tested on the
   PO's own spring flights.
 - **Deadline / key dates**: WGC Rieti 2027 (expected around August 2027; date to be confirmed from
-  the official bulletin). Prep and cockpit files should be ready and tested by **May 2027**, and
-  used during any training in Rieti beforehand.
+  the official bulletin). No fixed internal timeline: build in the backlog order as fast as
+  practical. Cockpit files must be tested on real flights well before the WGC.
 - **Worst outcome** (what this app must never do): **Suggest that a height, glide or route is safe
   when it is not.** For example: overstating the margin to a landable field, listing a field that
   is not landable, or using a polar or assumptions that are too optimistic.
@@ -42,9 +42,13 @@ reach calculation or the PO's own judgement.
 | Pilot (only user) | The PO: club-class competition pilot, LS3 with new winglets (standard LS3 polar) | Analyse past Rieti competitions on the ground; export cockpit files; review own flights against the top pilots |
 
 ## 3. Platforms
-- Runs locally on the PO's computer (analysis + local map viewer). No public website, no app store.
+- Runs locally on the PO's **Mac** (analysis + local map viewer). No public website, no app store.
 - Output for the cockpit: files that the PO's existing flight computer can load (waypoints and
   landables, custom airspace for danger zones, notes per decision point). No custom in-flight app.
+  - **Primary target: LXNAV LX9070** (installed in the LS3), e.g. SeeYou .cup waypoints and
+    airspace files.
+  - Secondary: WeGlide Copilot (iPhone), if it can import the same files.
+  - XCSoar only as a fallback (not the PO's preference).
 - Offline needed: the cockpit files must work fully offline. The analysis needs internet only for
   downloading data.
 - UI languages: English
@@ -74,7 +78,7 @@ MVP cut agreed: _no, waiting for the PO_
 |---|---|
 | **Scale tier** | **0 Personal** |
 | Expected users year 1 / concurrent | 1 / 1 |
-| **Monthly budget** | €0 expected (free data sources, runs locally); to be confirmed |
+| **Monthly budget** | €0 target; up to €5/month acceptable if clearly worth it (PO, 2026-11-29) |
 | Availability need (impact of 1h downtime) | None for the analysis. The cockpit files must be valid and loaded before flight |
 | Data sensitivity | Personal (other pilots' names in flight logs and results), kept local only |
 | Data residency | PO's own computer |
@@ -94,10 +98,9 @@ MVP cut agreed: _no, waiting for the PO_
 - Apps or sites the PO likes: SeeYou, WeGlide, XCSoar, kk7 thermal maps (as references)
 
 ## 9. Open questions
-1. Confirm the worst and second-worst outcome above.
-2. Which flight computer will be in the LS3 in Rieti (XCSoar/LK8000 on a Kobo or phone, an LX, an
-   Oudie/SeeYou Navigator)? This decides the export formats.
-3. Which computer will run the analysis (Mac / Windows / Linux)?
-4. Budget: is €0 per month correct?
-5. Is the GitHub repository private? (If it is public, extra care is needed so that no pilot
+1. Is the GitHub repository private? (If it is public, extra care is needed so that no pilot
    names or flight data are ever committed.)
+2. Which file formats the LX9070 and WeGlide Copilot import is checked during B-007 (cockpit export).
+
+Answered on 2026-11-29: worst outcomes agreed; flight computer LX9070 (+ WeGlide Copilot);
+Mac; budget €0 (≤ €5 OK); no fixed timeline; Python (ADR-0005).
