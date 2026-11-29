@@ -48,8 +48,13 @@ def summary_lines(
     lines.append(f"  Flight logs matched: {len(catalogue.igc_matches)}")
     lines.append(
         f"  Still missing: {len(missing.daily_pages)} daily results pages, "
-        f"{len(missing.task_pages)} task pages, {len(missing.flight_logs)} flight logs"
+        f"{len(missing.task_pages)} task pages, {len(missing.flight_logs)} flight logs "
+        "(daily pages only for classes you have started)"
     )
+    for slug, classes in sorted(missing.not_started.items()):
+        contest = catalogue.contests.get(slug)
+        label = f"{contest.name} {contest.year or ''}".strip() if contest else slug
+        lines.append(f"  Classes not started in {label}: {', '.join(classes)}")
     if missing.unknown_gliders:
         lines.append(
             "  Gliders whose wingspan cannot be told from the name (not counted, please "
@@ -154,7 +159,17 @@ def write_missing_page(
     ]
     if glider_filter.wingspan_m is not None:
         parts.append(f"<p>Flight logs are limited to {glider_filter.wingspan_m:g} m gliders.</p>")
-    parts.append(f"<h2>Daily results pages ({len(missing.daily_pages)})</h2><ul>")
+    parts.append(
+        f"<h2>Daily results pages ({len(missing.daily_pages)})</h2>"
+        "<p>Only for classes where at least one daily page is saved. To start another class, "
+        "save one of its daily pages and run the command again.</p>"
+    )
+    for slug, classes in sorted(missing.not_started.items()):
+        parts.append(
+            f"<p>Not started in {html.escape(names.get(slug, slug))}: "
+            f"{html.escape(', '.join(classes))}</p>"
+        )
+    parts.append("<ul>")
     for entry in missing.daily_pages:
         if entry.daily_path is None:  # filtered by missing_report
             continue

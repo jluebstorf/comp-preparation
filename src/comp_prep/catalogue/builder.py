@@ -485,11 +485,14 @@ class MissingReport:
     task_pages: list[OverviewEntry] = field(default_factory=list)
     flight_logs: list[tuple[FlightKey, FlightResult]] = field(default_factory=list)
     unknown_gliders: set[str] = field(default_factory=set)
+    # Classes without any saved daily page: listed once, not day by day (PO, 2026-11-29).
+    not_started: dict[str, list[str]] = field(default_factory=dict)
 
 
 def missing_report(catalogue: Catalogue, glider_filter: GliderFilter) -> MissingReport:
     report = MissingReport()
     saved_daily = set(catalogue.task_days)
+    started_classes = {(d.contest_slug, d.class_slug) for d in catalogue.task_days.values()}
     # Several classes often fly the same task: one saved Task page covers all of them.
     covered_tasks = {
         _task_signature(catalogue.task_days[key])
@@ -500,8 +503,13 @@ def missing_report(catalogue: Catalogue, glider_filter: GliderFilter) -> Missing
         if entry.no_task or entry.task_number is None or entry.cancelled:
             continue
         key = (entry.contest_slug, entry.class_slug, entry.task_number)
-        if entry.daily_path and key not in saved_daily:
+        started = (entry.contest_slug, entry.class_slug) in started_classes
+        if entry.daily_path and key not in saved_daily and started:
             report.daily_pages.append(entry)
+        elif not started:
+            names = report.not_started.setdefault(entry.contest_slug, [])
+            if entry.class_name not in names:
+                names.append(entry.class_name)
         day = catalogue.task_days.get(key)
         # Only once the daily page is saved do we know which classes share a task.
         if not entry.task_path or key in catalogue.task_details or day is None:

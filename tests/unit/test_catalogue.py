@@ -682,3 +682,26 @@ def test_practice_day_is_read_and_kept_out_of_result_statistics(full_inbox: Path
     assert not catalogue.problems
     assert catalogue.task_days[(SLUG, "corsa", -1)].day == date(2026, 8, 4)
     assert all(key.day != date(2026, 8, 4) for key in catalogue.flights())
+
+
+# PO decision 2026-11-29: missing daily pages only for started classes ------------------------
+
+
+def test_classes_without_saved_daily_pages_are_listed_once_not_day_by_day(
+    full_inbox: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    overview = overview_html(
+        {
+            "corsa": [("15/08/2026", "task:10"), ("13/08/2026", "task:9")],
+            "open": [("15/08/2026", "task:10"), ("13/08/2026", "task:9")],
+        }
+    )
+    (full_inbox / "test-2026" / "pages" / "overview.html").write_text(overview, encoding="utf-8")
+    (full_inbox / "test-2026" / "pages" / "club10.html").unlink()
+    catalogue = build_catalogue(full_inbox)
+    missing = missing_report(catalogue, GliderFilter(None))
+    assert [(e.class_slug, e.task_number) for e in missing.daily_pages] == [("corsa", 9)]
+    assert missing.not_started == {SLUG: ["Open"]}
+    main(["catalogue", str(full_inbox)])
+    assert "Classes not started in Test Cup 2026: Open" in capsys.readouterr().out
+    assert "Not started in Test Cup 2026: Open" in Path("data/catalogue/missing.html").read_text()
