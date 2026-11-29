@@ -54,3 +54,5 @@ data/
 *.sqlite
 *.db
 exports/
+.coverage
+.coverage.*
