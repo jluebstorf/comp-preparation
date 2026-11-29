@@ -127,21 +127,35 @@ def run_flights(inbox: Path, out: Path, compare: list[str]) -> int:
         print(f"Refusing to write outside {DATA_DIR}/: flight data must stay in the data folder.")
         return 2
     if not inbox.is_dir():
-        print(f"{inbox} does not exist. Run `comp-prep catalogue` first.")
+        print(f"{inbox} does not exist. Put the saved pages and flight logs there first.")
         return 2
     catalogue = build_catalogue(inbox)
     run = process_flights(catalogue, inbox)
+    if catalogue.problems:
+        print(
+            f"Note: the catalogue reports {len(catalogue.problems)} skipped file(s); run "
+            "`comp-prep catalogue` to see them. Those flight logs are not processed."
+        )
+    if not run.flights:
+        print("No flight could be processed; the previous results were kept.")
+        for file, reason in run.problems:
+            print(f"    - {file}: {reason}")
+        return 1
     climbs = run.dated_climbs()
     winds, tops = day_winds(climbs), day_climb_tops(climbs)
     write_flights(run, winds, tops, out / "flights.duckdb")
     for line in summary_lines(run, winds, tops):
         print(line)
     print(f"Results written to {out / 'flights.duckdb'}")
-    exit_code = 1 if run.problems else 0
+    exit_code = 1 if run.problems or catalogue.problems else 0
     if compare:
         wanted = {name.rsplit("/", 1)[-1] for name in compare}
         chosen = [f for f in run.flights if f.file.rsplit("/", 1)[-1] in wanted]
-        missing = wanted - {f.file.rsplit("/", 1)[-1] for f in chosen}
+        names = [f.file.rsplit("/", 1)[-1] for f in chosen]
+        doubles = sorted({n for n in names if names.count(n) > 1})
+        if doubles:
+            print(f"Note: {', '.join(doubles)} exists in more than one competition; all are shown")
+        missing = wanted - set(names)
         if missing:
             print(f"Not found among processed flights: {', '.join(sorted(missing))}")
             exit_code = 1

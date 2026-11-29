@@ -41,6 +41,7 @@ class Track:
     mop: FloatArray | None
     gps_altitude_is_ellipsoid: bool
     bad_fixes: int
+    gps_datum_declared: bool = False  # True if the header has an HFALG line
 
 
 def _extensions(line: str) -> dict[str, tuple[int, int]]:
@@ -77,6 +78,7 @@ def read_track(path: Path) -> Track:
     extensions: dict[str, tuple[int, int]] = {}
     flight_date: date | None = None
     ellipsoid = False
+    declared = False
     rows: list[tuple[float, float, float, float, float, float, float]] = []
     bad = 0
     for line in text.splitlines():
@@ -96,13 +98,16 @@ def read_track(path: Path) -> Track:
                 raise IgcError("the flight date in the header is invalid") from error
         elif line.startswith("HFALG"):
             ellipsoid = "ELL" in line.upper()
+            declared = True
     if len(rows) < MIN_FIXES:
         raise IgcError(f"only {len(rows)} usable position fixes; too few for a flight")
     if bad > MAX_BAD_FIX_SHARE * (len(rows) + bad):
         raise IgcError(f"{bad} of {len(rows) + bad} position fixes are unreadable")
     data = np.array(rows, dtype=np.float64)
     t = _unwrap_midnight(data[:, 0])
-    order_ok = np.concatenate(([True], np.diff(t) > 0))  # drop repeated or backwards times
+    # Drop repeated or backwards times: keep a fix only if it is later than every fix before it.
+    previous_max = np.concatenate(([-np.inf], np.maximum.accumulate(t)[:-1]))
+    order_ok = t > previous_max
     data, t = data[order_ok], t[order_ok]
     return Track(
         flight_date=flight_date,
@@ -115,6 +120,7 @@ def read_track(path: Path) -> Track:
         mop=data[:, 6] if "MOP" in extensions else None,
         gps_altitude_is_ellipsoid=ellipsoid,
         bad_fixes=bad,
+        gps_datum_declared=declared,
     )
 
 
@@ -122,7 +128,7 @@ def _sensor(line: str, bounds: tuple[int, int] | None) -> float:
     if bounds is None or len(line) < bounds[1]:
         return float("nan")
     raw = line[bounds[0] : bounds[1]]
-    return float(raw) if raw.isdigit() else float("nan")
+    return float(raw) if raw.isascii() and raw.isdigit() else float("nan")
 
 
 def _parse_fix(

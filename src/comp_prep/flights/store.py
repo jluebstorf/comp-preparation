@@ -1,6 +1,9 @@
 """Write flight-processing results to ``data/flights/flights.duckdb`` (git-ignored).
 
-Rebuilt on every run (temporary file moved into place). Heights: ``*_m`` = pressure + QNH (what
+Rebuilt on every run (temporary file moved into place). Day values use only flights with
+``reliable = true`` (no altitude or phase problems). Join with the catalogue by ``flight_id``
+(competition|day|CN); flights not counted in the catalogue (practice, cancelled, ambiguous) join
+via ``file`` = ``igc_files.file``. Heights: ``*_m`` = pressure + QNH (what
 the instrument shows), ``*_gps_m`` = geometric GPS height above the geoid. Times are UTC seconds
 after midnight plus a local (CEST) hour for convenience.
 """
@@ -21,7 +24,8 @@ CREATE TABLE flights (flight_id VARCHAR, file VARCHAR, contest_slug VARCHAR, day
     release_local_h DOUBLE, landing_local_h DOUBLE, circling_pct DOUBLE, avg_climb_mps DOUBLE,
     avg_glide_ratio DOUBLE, cruise_kmh DOUBLE, max_alt_m DOUBLE,
     min_alt_after_release_m DOUBLE, n_climbs INTEGER, n_engine_signals INTEGER,
-    warm_air_offset_m DOUBLE);
+    warm_air_offset_m DOUBLE, qnh_hpa DOUBLE, reliable BOOLEAN, problems VARCHAR[],
+    notes VARCHAR[]);
 CREATE TABLE climbs (flight_id VARCHAR, day DATE, start_utc_s DOUBLE, end_utc_s DOUBLE,
     start_local_h DOUBLE, lat_deg DOUBLE, lon_deg DOUBLE, base_m DOUBLE, top_m DOUBLE,
     top_gps_m DOUBLE, gain_m DOUBLE, climb_mps DOUBLE, duration_s DOUBLE, mean_alt_m DOUBLE,
@@ -33,10 +37,10 @@ CREATE TABLE glides (flight_id VARCHAR, day DATE, start_utc_s DOUBLE, end_utc_s 
 CREATE TABLE engine_signals (flight_id VARCHAR, start_utc_s DOUBLE, end_utc_s DOUBLE,
     alt_start_m DOUBLE, alt_end_m DOUBLE);
 CREATE TABLE day_wind (day DATE, band_low_m INTEGER, window_start_local_h INTEGER,
-    wind_from_deg DOUBLE, wind_kmh DOUBLE, steadiness DOUBLE, n_climbs INTEGER, weak BOOLEAN,
-    variable BOOLEAN);
+    wind_from_deg DOUBLE, wind_kmh DOUBLE, steadiness DOUBLE, n_climbs INTEGER,
+    n_flights INTEGER, weak BOOLEAN, variable BOOLEAN);
 CREATE TABLE day_climb_tops (day DATE, window_start_local_h INTEGER, median_top_m DOUBLE,
-    top10_m DOUBLE, n_climbs INTEGER, weak BOOLEAN, label VARCHAR);
+    top10_m DOUBLE, n_climbs INTEGER, n_flights INTEGER, weak BOOLEAN, label VARCHAR);
 CREATE TABLE problems (file VARCHAR, reason VARCHAR);
 """
 
@@ -77,6 +81,10 @@ def write_flights(
                     len(f.phases.climbs),
                     len(f.phases.engine_runs),
                     f.warm_air_offset_m,
+                    f.qnh_hpa,
+                    f.reliable,
+                    list(f.problems),
+                    list(f.notes),
                 ]
                 for f in run.flights
             ],
@@ -152,6 +160,7 @@ def write_flights(
                     w.wind_kmh,
                     w.steadiness,
                     w.n_climbs,
+                    w.n_flights,
                     w.weak,
                     w.variable,
                 ]
@@ -168,6 +177,7 @@ def write_flights(
                     t.median_top_m,
                     t.top10_m,
                     t.n_climbs,
+                    t.n_flights,
                     t.weak,
                     "climb tops (lower bound for cloudbase)",
                 ]

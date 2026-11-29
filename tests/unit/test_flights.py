@@ -14,10 +14,10 @@ from igc_fixtures import Sim, standard_flight
 from soaringspot_fixtures import Row, daily_html, overview_html, task_html
 
 from comp_prep.cli import main
-from comp_prep.flights.altitude import altitude_msl, pressure_to_qnh_altitude
+from comp_prep.flights.altitude import Altitude, altitude_msl, pressure_to_qnh_altitude
 from comp_prep.flights.daystats import DatedClimb, day_climb_tops, day_winds
-from comp_prep.flights.igc import IgcError, read_track
-from comp_prep.flights.phases import split_flight
+from comp_prep.flights.igc import IgcError, Track, read_track
+from comp_prep.flights.phases import Climb, FlightPhases, flight_window, split_flight
 
 DAY = date(2026, 8, 15)
 
@@ -28,9 +28,12 @@ def _write(tmp_path: Path, sim: Sim) -> Path:
     return path
 
 
-def _phases(tmp_path: Path, sim: Sim, qnh: float | None = 1014.0):  # type: ignore[no-untyped-def]
+def _phases(
+    tmp_path: Path, sim: Sim, qnh: float | None = 1014.0
+) -> tuple[Track, Altitude, FlightPhases]:
     track = read_track(_write(tmp_path, sim))
-    altitude = altitude_msl(track, qnh)
+    window = flight_window(track)
+    altitude = altitude_msl(track, qnh, window[0] if window else None)
     phases = split_flight(track, altitude.alt_m_msl, altitude.alt_gps_m_msl)
     assert phases is not None
     return track, altitude, phases
@@ -222,13 +225,21 @@ def test_command_writes_flights_climbs_glides_and_day_values(
     assert labels == [("climb tops (lower bound for cloudbase)",)]
 
 
-def test_flight_summary_values(tmp_path: Path) -> None:
-    from comp_prep.flights.processing import FlightResultSummary  # noqa: F401  (type only)
+def test_flight_summary_values_match_the_simulated_flight(inbox: Path) -> None:
+    from comp_prep.catalogue.builder import build_catalogue
+    from comp_prep.flights.processing import process_flights
 
-    _, _, phases = _phases(tmp_path, standard_flight())
-    circling = sum(c.duration_s for c in phases.climbs)
+    run = process_flights(build_catalogue(inbox), inbox)
+    flight = next(f for f in run.flights if f.key.cn == "AA")
+    phases = flight.phases
     flown = phases.landing_s - phases.release_s
-    assert 100 * circling / flown == pytest.approx(100 * 540 / (flown), abs=8)
+    # Two thermals: 300 s at 2.0 m/s and 240 s at 1.5 m/s -> 960 m in 540 s
+    assert flight.avg_climb_mps == pytest.approx(960 / 540, abs=0.05)
+    assert flight.circling_pct == pytest.approx(100 * 540 / flown, abs=1.5)
+    assert flight.max_alt_m == pytest.approx(max(c.top_m for c in phases.climbs), abs=1)
+    assert flight.min_alt_after_release_m < 450  # final descent to the field
+    assert flight.cruise_kmh is not None and 110 < flight.cruise_kmh < 150
+    assert flight.reliable and flight.problems == ()
 
 
 def test_wind_from_circling_matches_the_simulated_wind(tmp_path: Path) -> None:
@@ -264,7 +275,7 @@ def test_compare_page_lists_chosen_flights_with_empty_seeyou_columns(inbox: Path
     assert main(["flights", "--compare", "68F_AA.igc"]) == 0
     page = Path("data/flights/compare.html").read_text(encoding="utf-8")
     assert "68F_AA.igc" in page and "68F_BB.igc" not in page
-    assert page.count("<input>") == 6 and "Pilot" not in page
+    assert page.count('<input aria-label="SeeYou:') == 6 and "Pilot" not in page
 
 
 def test_compare_with_unknown_flight_fails(inbox: Path) -> None:
@@ -292,3 +303,164 @@ def test_flights_command_is_offline(inbox: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(socket.socket, "connect", refuse)
     monkeypatch.setattr(socket, "create_connection", refuse)
     assert main(["flights"]) == 0
+
+
+# Review round 1 - regression tests ------------------------------------------------------------
+
+
+def test_single_altitude_dropouts_are_filled_and_numbers_stay_finite(tmp_path: Path) -> None:
+    sim = standard_flight()
+    for index in (200, 480 + 60, 780 + 60):  # on tow, at the first climb's start, its end
+        t, lat, lon, _alt, gps, enl, mop = sim.rows[index]
+        sim.rows[index] = (t, lat, lon, float("nan"), gps, enl, mop)
+    text = sim.igc()
+    path = tmp_path / "68F_AA.igc"
+    path.write_text(text, encoding="utf-8")
+    track = read_track(path)
+    window = flight_window(track)
+    assert window is not None
+    altitude = altitude_msl(track, 1014.0, window[0])
+    phases = split_flight(track, altitude.alt_m_msl)
+    assert phases is not None and phases.release_found
+    assert all(math.isfinite(c.climb_mps) for c in phases.climbs)
+    assert not altitude.uncertain
+
+
+def test_long_altitude_gap_makes_the_flight_uncertain(tmp_path: Path) -> None:
+    sim = standard_flight()
+    for index in range(600, 700):
+        t, lat, lon, _alt, gps, enl, mop = sim.rows[index]
+        sim.rows[index] = (t, lat, lon, float("nan"), gps, enl, mop)
+    path = tmp_path / "68F_AA.igc"
+    path.write_text(sim.igc(), encoding="utf-8")
+    track = read_track(path)
+    window = flight_window(track)
+    assert window is not None
+    altitude = altitude_msl(track, 1014.0, window[0])
+    assert altitude.uncertain and "altitude missing for" in altitude.reasons[0]
+
+
+def test_frozen_gps_position_in_flight_is_not_a_landing(tmp_path: Path) -> None:
+    sim = Sim().ground(60).tow(300).glide(120).circle(300, 2.0)
+    frozen_from = len(sim.rows)
+    sim.glide(90)
+    for index in range(frozen_from, len(sim.rows)):  # GPS repeats the last position
+        t, _lat, _lon, alt, gps, enl, mop = sim.rows[index]
+        lat, lon = sim.rows[frozen_from - 1][1:3]
+        sim.rows[index] = (t, lat, lon, alt, gps, enl, mop)
+    sim.circle(240, 1.5).glide(300).land()
+    _, _, phases = _phases(tmp_path, sim)
+    assert len(phases.climbs) == 2
+
+
+def test_relight_uses_the_longest_flight_and_says_so(tmp_path: Path) -> None:
+    sim = Sim().ground(60).tow(400, vario=1.0).land()  # first launch, back after ~8 min
+    sim.ground(300).tow(300).glide(120).circle(300, 2.0).glide(300).land()
+    _, _, phases = _phases(tmp_path, sim)
+    assert phases.flights_in_log == 2
+    assert "2 separate flights in the log" in phases.problems[0]
+    assert len(phases.climbs) == 1
+
+
+def test_release_not_found_is_a_problem(tmp_path: Path) -> None:
+    sim = Sim().ground(60).tow(60, vario=1.0).glide(400, sink=0.2).land()
+    _, _, phases = _phases(tmp_path, sim)
+    assert not phases.release_found
+    assert "release from tow not found" in phases.problems[0]
+
+
+def test_engine_run_low_over_the_valley_is_kept(tmp_path: Path) -> None:
+    sim = Sim().ground(60).tow(300).glide(120).glide(780, sink=1.2)  # down to ~ 350 m
+    sim.engine(200, climb=3.0).glide(300).circle(240, 2.0).glide(300).land()
+    _, _, phases = _phases(tmp_path, sim)
+    assert len(phases.engine_runs) == 1
+
+
+def test_logger_declaring_ellipsoid_with_pressure_too_high_is_flagged(tmp_path: Path) -> None:
+    sim = standard_flight()
+    # Only the pressure altitude reads 90 m high; GPS stays true.
+    sim.rows = [(t, la, lo, alt + 90.0, gps, e, m) for t, la, lo, alt, gps, e, m in sim.rows]
+    _, altitude, _ = _phases(tmp_path, sim)
+    assert altitude.uncertain and "differ by +90 m" in altitude.reasons[0]
+
+
+def test_corrupted_sensor_byte_does_not_stop_the_run(tmp_path: Path) -> None:
+    text = standard_flight().igc()
+    lines = text.splitlines()
+    index = next(i for i, line in enumerate(lines) if line.startswith("B")) + 100
+    lines[index] = lines[index][:38] + "\u00b2" + lines[index][39:]
+    path = tmp_path / "68F_AA.igc"
+    path.write_text("\n".join(lines), encoding="latin-1")
+    track = read_track(path)
+    assert track.enl is not None and math.isnan(track.enl[100])
+
+
+def test_four_second_logging_gives_the_same_climbs(tmp_path: Path) -> None:
+    sim = standard_flight()
+    sim.rows = sim.rows[::4]
+    _, _, phases = _phases(tmp_path, sim)
+    assert [round(c.climb_mps, 1) for c in phases.climbs] == pytest.approx([2.0, 1.5], abs=0.15)
+
+
+def test_flights_with_problems_stay_out_of_day_values(inbox: Path) -> None:
+    from comp_prep.catalogue.builder import build_catalogue
+    from comp_prep.flights.processing import process_flights
+
+    (inbox / "test-2026" / "igc" / "68F_BB.igc").write_text(
+        standard_flight(qnh=1004.0).igc(cid="BB"), encoding="utf-8"
+    )  # logged with another QNH -> ground check fails against the day's 1014 hPa
+    run = process_flights(build_catalogue(inbox), inbox)
+    assert [f.key.cn for f in run.excluded_from_day_values()] == ["BB"]
+    assert {c.flight_id.rsplit("|", 1)[-1] for c in run.dated_climbs()} == {"AA"}
+
+
+def _climb(
+    start_h: float,
+    top: float,
+    gain: float = 500.0,
+    wind: float | None = None,
+    wind_from: float | None = None,
+    alt: float = 2200.0,
+) -> Climb:
+    start = (start_h - 2) * 3600
+    return Climb(
+        start,
+        start + 300,
+        42.4,
+        12.9,
+        top - gain,
+        top,
+        top,
+        gain,
+        gain / 300,
+        alt,
+        900.0,
+        wind_from,
+        wind,
+    )
+
+
+def test_day_climb_tops_give_the_90th_percentile_and_weak_by_flights() -> None:
+    tops = [DatedClimb(DAY, _climb(14.5, 2000 + 100 * i), f"f{i % 3}") for i in range(10)]
+    result = day_climb_tops(tops)
+    assert len(result) == 1
+    assert result[0].median_top_m == pytest.approx(2450)
+    assert result[0].top10_m == pytest.approx(
+        float(np.percentile([2000 + 100 * i for i in range(10)], 90))
+    )
+    assert result[0].n_flights == 3 and not result[0].weak
+    one_flight = day_climb_tops([DatedClimb(DAY, _climb(14.5, 2500), "f1")] * 5)
+    assert one_flight[0].weak  # five climbs, but all from one flight
+
+
+def test_day_wind_weak_below_three_climbs_and_variable_when_directions_disagree() -> None:
+    steady = [
+        DatedClimb(DAY, _climb(14.5, 2500, wind=20, wind_from=270), f"f{i}") for i in range(3)
+    ]
+    assert not day_winds(steady)[0].weak and not day_winds(steady)[0].variable
+    assert day_winds(steady[:2])[0].weak
+    opposing = [
+        DatedClimb(DAY, _climb(14.5, 2500, wind=20, wind_from=d), f"f{i}")
+        for i, d in enumerate((0, 180, 90))
+    ]
+    assert day_winds(opposing)[0].variable

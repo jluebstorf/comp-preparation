@@ -22,7 +22,13 @@ MIN_TOW_GAIN_M = 200.0
 ENGINE_LEVEL = 500.0  # ENL / MOP on a 0-999 scale; above this the engine is running
 ENGINE_FOR_S = 10.0
 ENGINE_MARGIN_S = 30.0
-LANDING_NOISE_M = 100.0  # engine-noise signals this close to landing height are landing noise
+# Engine-noise signals that end shortly before landing, close to landing height and without a
+# climb are airbrake / landing-roll noise (seen in real Rieti logs). Anything else is kept.
+LANDING_NOISE_M = 150.0
+LANDING_NOISE_S = 180.0
+ENGINE_CLIMB_M = 50.0
+MIN_SEPARATE_FLIGHT_S = 300.0
+LANDED_MAX_ALT_CHANGE_M = 20.0  # a frozen GPS position in flight is not a landing
 TURN_RATE_DEG_S = 6.0  # a 60 s circle is 6 deg/s; straight flight with corrections stays below
 TURN_SMOOTH_S = 10.0
 MIN_CIRCLING_S = 20.0
@@ -87,6 +93,17 @@ class FlightPhases:
     engine_runs: tuple[EngineRun, ...]
     climbs: tuple[Climb, ...]
     glides: tuple[Glide, ...]
+    release_found: bool = True
+    flights_in_log: int = 1
+
+    @property
+    def problems(self) -> tuple[str, ...]:
+        found = []
+        if not self.release_found:
+            found.append("release from tow not found; tow may be counted as flight")
+        if self.flights_in_log > 1:
+            found.append(f"{self.flights_in_log} separate flights in the log; the longest is used")
+        return tuple(found)
 
 
 # --- geometry -----------------------------------------------------------------------------------
@@ -137,29 +154,58 @@ def _ground_speed(track: Track) -> FloatArray:
     return step_distances_m(track.lat_deg, track.lon_deg) / np.maximum(dt, 1.0)
 
 
-def _flight_window(t: FloatArray, speed: FloatArray) -> tuple[int, int] | None:
+def _altitude_steady(t: FloatArray, alt: FloatArray, window_s: float) -> np.ndarray:
+    """True where the raw altitude changes less than LANDED_MAX_ALT_CHANGE_M over the window."""
+    filled = alt.copy()
+    good = np.isfinite(filled)
+    if not good.any():
+        return np.ones(len(t), dtype=bool)
+    filled[~good] = np.interp(t[~good], t[good], filled[good])
+    lo = np.searchsorted(t, t - window_s / 2, side="left")
+    hi = np.minimum(np.searchsorted(t, t + window_s / 2, side="right") - 1, len(t) - 1)
+    steady: np.ndarray = np.abs(filled[hi] - filled[lo]) < LANDED_MAX_ALT_CHANGE_M
+    return steady
+
+
+def flight_window(track: Track) -> tuple[int, int, int] | None:
+    """(takeoff index, landing index, number of flights in the log). With several flights (a
+    relight, or the logger running while driving) the longest one is used. A stop only counts
+    as landing if the altitude is steady too, so a frozen GPS position in flight is not one."""
+    t = track.t_s
+    speed = _ground_speed(track)
+    raw_alt = track.alt_pressure_m if np.isfinite(track.alt_pressure_m).any() else track.alt_gps_m
     moving = _window_mean(t, speed, MOVING_FOR_S) > TAKEOFF_SPEED_MPS
-    flying = [r for r in _runs(moving) if t[r[1]] - t[r[0]] >= MOVING_FOR_S]
-    if not flying:
+    stopped = (_window_mean(t, speed, STOPPED_FOR_S) < LANDED_SPEED_MPS) & _altitude_steady(
+        t, raw_alt, STOPPED_FOR_S
+    )
+    flights: list[tuple[int, int]] = []
+    for a, b in _runs(moving):
+        if t[b] - t[a] < MOVING_FOR_S or (flights and a <= flights[-1][1]):
+            continue
+        after = np.flatnonzero(stopped[a:])
+        end = a + int(after[0]) if len(after) else len(t) - 1
+        flights.append((a, max(end, a)))
+    if not flights:
         return None
-    start = flying[0][0]
-    stopped = _window_mean(t, speed, STOPPED_FOR_S) < LANDED_SPEED_MPS
-    after = np.flatnonzero(stopped[start:])
-    end = start + int(after[0]) if len(after) else len(t) - 1
-    return start, max(end, start)
+    start, end = max(flights, key=lambda f: t[f[1]] - t[f[0]])
+    separate = sum(1 for a, b in flights if t[b] - t[a] >= MIN_SEPARATE_FLIGHT_S)
+    return start, end, max(separate, 1)
 
 
 def _release_index(
     t: FloatArray, alt: FloatArray, turning: np.ndarray, start: int, end: int
-) -> int:
+) -> tuple[int, bool]:
     """End of the tow: after gaining at least MIN_TOW_GAIN_M, the first sink or the first turn
-    (pilots often release in lift and start circling straight away)."""
-    base = alt[start]
-    vario = np.gradient(_window_mean(t, alt, 20.0), t)
+    (pilots often release in lift and start circling straight away). (index, found)."""
+    finite = np.flatnonzero(np.isfinite(alt[start : end + 1]))
+    if not len(finite):
+        return start, False
+    base = alt[start + int(finite[0])]
+    vario = np.gradient(_window_mean(t, np.nan_to_num(alt, nan=base), 20.0), t)
     for i in range(start, end):
         if alt[i] - base >= MIN_TOW_GAIN_M and (vario[i] < 0 or turning[i]):
-            return i
-    return start
+            return i, True
+    return start, False
 
 
 def engine_runs(track: Track, alt: FloatArray) -> list[EngineRun]:
@@ -183,26 +229,25 @@ def split_flight(
 ) -> FlightPhases | None:
     """None if no flight is found in the log (e.g. the glider never left the ground)."""
     t = track.t_s
-    speed = _ground_speed(track)
-    window = _flight_window(t, speed)
+    window = flight_window(track)
     if window is None:
         return None
-    start, end = window
+    start, end, flights_in_log = window
     heading = bearings_deg(track.lat_deg, track.lon_deg)
     dt = np.maximum(np.diff(t, prepend=t[0] - 1), 1.0)
     turn = (np.diff(heading, prepend=heading[0]) + 180.0) % 360.0 - 180.0
     rate = _window_mean(t, turn / dt, TURN_SMOOTH_S)
     turning = np.abs(rate) >= TURN_RATE_DEG_S
-    release = _release_index(t, alt, turning, start, end)
+    release, release_found = _release_index(t, alt, turning, start, end)
     # Only engine signals between release and landing matter (tow-plane noise, ground noise).
-    # Signals near landing height are airbrake / landing-roll noise (seen in real Rieti logs).
-    landing_alt = float(alt[end])
+    tail = alt[max(start, end - 30) : end + 1]
+    landing_alt = float(np.nanmedian(tail)) if np.isfinite(tail).any() else math.nan
     engines = [
         run
         for run in engine_runs(track, alt)
         if run.end_s > t[release]
         and run.start_s < t[end]
-        and run.alt_start_m - landing_alt > LANDING_NOISE_M
+        and not _landing_noise(run, float(t[end]), landing_alt)
     ]
     usable = np.zeros(len(t), dtype=bool)
     usable[release : end + 1] = True
@@ -232,6 +277,21 @@ def split_flight(
         tuple(engines),
         tuple(climbs),
         tuple(glides),
+        release_found=release_found,
+        flights_in_log=flights_in_log,
+    )
+
+
+def _landing_noise(run: EngineRun, landing_s: float, landing_alt: float) -> bool:
+    """Noise from airbrakes or the landing roll: ends shortly before landing, starts close to
+    landing height and does not climb. Unknown heights are never treated as noise."""
+    values = (run.alt_start_m, run.alt_end_m, landing_alt)
+    if not all(math.isfinite(v) for v in values):
+        return False
+    return (
+        landing_s - run.end_s <= LANDING_NOISE_S
+        and run.alt_start_m - landing_alt <= LANDING_NOISE_M
+        and run.alt_end_m - run.alt_start_m < ENGINE_CLIMB_M
     )
 
 
@@ -259,13 +319,15 @@ def _climb(
         lat_deg=float(np.mean(track.lat_deg[a : b + 1])),
         lon_deg=float(np.mean(track.lon_deg[a : b + 1])),
         base_m=float(alt[a]),
-        top_m=float(np.nanmax(alt[a : b + 1])),
+        top_m=float(np.nanmax(alt[a : b + 1])) if np.isfinite(alt[a : b + 1]).any() else math.nan,
         top_gps_m=float(np.nanmax(gps[a : b + 1]))
         if np.isfinite(gps[a : b + 1]).any()
         else math.nan,
         gain_m=gain,
         climb_mps=gain / duration if duration > 0 else 0.0,
-        mean_alt_m=float(np.nanmean(alt[a : b + 1])),
+        mean_alt_m=float(np.nanmean(alt[a : b + 1]))
+        if np.isfinite(alt[a : b + 1]).any()
+        else math.nan,
         total_turn_deg=total_turn,
         wind_from_deg=wind_from,
         wind_kmh=wind_kmh,

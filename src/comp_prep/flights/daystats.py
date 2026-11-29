@@ -28,6 +28,7 @@ MIN_TOP_GAIN_M = 100.0
 class DatedClimb:
     day: date
     climb: Climb
+    flight_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -39,10 +40,11 @@ class DayWind:
     wind_kmh: float
     steadiness: float
     n_climbs: int
+    n_flights: int = 1
 
     @property
     def weak(self) -> bool:
-        return self.n_climbs < WEAK_SAMPLE
+        return self.n_climbs < WEAK_SAMPLE or self.n_flights < 2
 
     @property
     def variable(self) -> bool:
@@ -56,10 +58,11 @@ class DayClimbTops:
     median_top_m: float
     top10_m: float
     n_climbs: int
+    n_flights: int = 1
 
     @property
     def weak(self) -> bool:
-        return self.n_climbs < WEAK_SAMPLE
+        return self.n_climbs < WEAK_SAMPLE or self.n_flights < 2
 
 
 def local_hour(t_utc_s: float) -> float:
@@ -72,12 +75,14 @@ def _window(t_utc_s: float) -> int:
 
 def day_winds(climbs: list[DatedClimb]) -> list[DayWind]:
     groups: dict[tuple[date, int, int], list[Climb]] = defaultdict(list)
+    flights: dict[tuple[date, int, int], set[str]] = defaultdict(set)
     for item in climbs:
         c = item.climb
-        if c.wind_kmh is None or c.wind_from_deg is None:
+        if c.wind_kmh is None or c.wind_from_deg is None or not math.isfinite(c.mean_alt_m):
             continue
-        band = int(c.mean_alt_m // BAND_M * BAND_M)
-        groups[(item.day, band, _window(c.start_s))].append(c)
+        key = (item.day, int(c.mean_alt_m // BAND_M * BAND_M), _window(c.start_s))
+        groups[key].append(c)
+        flights[key].add(item.flight_id)
     result = []
     for (day, band, window), members in sorted(groups.items()):
         weights = np.array([c.duration_s for c in members])
@@ -96,6 +101,7 @@ def day_winds(climbs: list[DatedClimb]) -> list[DayWind]:
                 wind_kmh=magnitude,
                 steadiness=magnitude / mean_speed if mean_speed > 0 else 0.0,
                 n_climbs=len(members),
+                n_flights=len(flights[(day, band, window)]),
             )
         )
     return result
@@ -103,10 +109,12 @@ def day_winds(climbs: list[DatedClimb]) -> list[DayWind]:
 
 def day_climb_tops(climbs: list[DatedClimb]) -> list[DayClimbTops]:
     groups: dict[tuple[date, int], list[float]] = defaultdict(list)
+    flights: dict[tuple[date, int], set[str]] = defaultdict(set)
     for item in climbs:
         c = item.climb
-        if c.gain_m >= MIN_TOP_GAIN_M and math.isfinite(c.top_m):
+        if math.isfinite(c.gain_m) and c.gain_m >= MIN_TOP_GAIN_M and math.isfinite(c.top_m):
             groups[(item.day, _window(c.start_s))].append(c.top_m)
+            flights[(item.day, _window(c.start_s))].add(item.flight_id)
     return [
         DayClimbTops(
             day=day,
@@ -114,6 +122,7 @@ def day_climb_tops(climbs: list[DatedClimb]) -> list[DayClimbTops]:
             median_top_m=float(np.median(tops)),
             top10_m=float(np.percentile(tops, 90)),
             n_climbs=len(tops),
+            n_flights=len(flights[(day, window)]),
         )
         for (day, window), tops in sorted(groups.items())
     ]

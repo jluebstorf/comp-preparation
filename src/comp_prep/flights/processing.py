@@ -10,10 +10,11 @@ from pathlib import Path
 import numpy as np
 
 from comp_prep.catalogue.builder import Catalogue, FlightKey, flight_id, flight_span
+from comp_prep.catalogue.models import FlightResult
 from comp_prep.flights.altitude import Altitude, altitude_msl
 from comp_prep.flights.daystats import DatedClimb
 from comp_prep.flights.igc import IgcError, read_track
-from comp_prep.flights.phases import FlightPhases, split_flight
+from comp_prep.flights.phases import FlightPhases, flight_window, split_flight
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,24 @@ class FlightResultSummary:
     max_alt_m: float
     min_alt_after_release_m: float
     warm_air_offset_m: float | None  # median (GPS - pressure/QNH) in climbs; positive = warm air
+    qnh_hpa: float | None = None
+    bad_fixes: int = 0
+
+    @property
+    def problems(self) -> tuple[str, ...]:
+        """Reasons why this flight's numbers may be wrong; such flights stay out of day values."""
+        return (*self.altitude.reasons, *self.phases.problems)
+
+    @property
+    def notes(self) -> tuple[str, ...]:
+        found = list(self.altitude.notes)
+        if self.bad_fixes:
+            found.append(f"{self.bad_fixes} unreadable position fixes skipped")
+        return tuple(found)
+
+    @property
+    def reliable(self) -> bool:
+        return not self.problems
 
     @property
     def circling_pct(self) -> float:
@@ -38,13 +57,15 @@ class FlightResultSummary:
 
     @property
     def avg_climb_mps(self) -> float | None:
-        seconds = sum(c.duration_s for c in self.phases.climbs)
-        return sum(c.gain_m for c in self.phases.climbs) / seconds if seconds else None
+        climbs = [c for c in self.phases.climbs if math.isfinite(c.gain_m)]
+        seconds = sum(c.duration_s for c in climbs)
+        return sum(c.gain_m for c in climbs) / seconds if seconds else None
 
     @property
     def avg_glide_ratio(self) -> float | None:
-        loss = sum(g.height_lost_m for g in self.phases.glides)
-        distance_m = 1000 * sum(g.distance_km for g in self.phases.glides)
+        glides = [g for g in self.phases.glides if math.isfinite(g.height_lost_m)]
+        loss = sum(g.height_lost_m for g in glides)
+        distance_m = 1000 * sum(g.distance_km for g in glides)
         return distance_m / loss if loss > 0 else None
 
     @property
@@ -60,7 +81,17 @@ class ProcessingRun:
     problems: list[tuple[str, str]] = field(default_factory=list)
 
     def dated_climbs(self) -> list[DatedClimb]:
-        return [DatedClimb(f.key.day, c) for f in self.flights for c in f.phases.climbs]
+        """Climbs for the day values: only from flights without problems (uncertain altitude,
+        release not found, several flights in one log), so no bad height reaches them."""
+        return [
+            DatedClimb(f.key.day, c, f.flight_id)
+            for f in self.flights
+            if f.reliable
+            for c in f.phases.climbs
+        ]
+
+    def excluded_from_day_values(self) -> list[FlightResultSummary]:
+        return [f for f in self.flights if not f.reliable]
 
 
 def qnh_by_day(catalogue: Catalogue) -> dict[tuple[str, date], float]:
@@ -78,37 +109,58 @@ def process_flights(catalogue: Catalogue, inbox: Path) -> ProcessingRun:
     flights = catalogue.flights()
     for match in sorted(catalogue.igc_matches, key=lambda m: m.file):
         try:
-            track = read_track(inbox / match.file)
+            summary = _process_one(catalogue, inbox, match.file, match.key, qnh, flights)
         except IgcError as error:
             run.problems.append((match.file, str(error)))
             continue
-        altitude = altitude_msl(track, qnh.get((match.key.contest_slug, match.key.day)))
-        phases = split_flight(track, altitude.alt_m_msl, altitude.alt_gps_m_msl)
-        if phases is None:
+        except (ValueError, ArithmeticError, IndexError) as error:
+            # Boundary: one odd log must not stop the other ~700 (spec 002 AC1). The file is
+            # named so the PO can report it; the error type helps to fix the reader.
+            run.problems.append((match.file, f"could not be processed ({type(error).__name__})"))
+            continue
+        if summary is None:
             run.problems.append((match.file, "no flight found in the log (never left the ground?)"))
             continue
-        results = flights.get(match.key)
-        span = flight_span(catalogue, results)[0] if results else None
-        after = (track.t_s >= phases.release_s) & (track.t_s <= phases.landing_s)
-        offsets = [
-            c.top_gps_m - c.top_m
-            for c in phases.climbs
-            if math.isfinite(c.top_gps_m) and math.isfinite(c.top_m)
-        ]
-        run.flights.append(
-            FlightResultSummary(
-                flight_id=flight_id(match.key),
-                file=match.file,
-                key=match.key,
-                scored=results is not None,
-                wingspan_m=span,
-                altitude=altitude,
-                phases=phases,
-                max_alt_m=float(np.nanmax(altitude.alt_m_msl[after])) if after.any() else math.nan,
-                min_alt_after_release_m=float(np.nanmin(altitude.alt_m_msl[after]))
-                if after.any()
-                else math.nan,
-                warm_air_offset_m=float(np.median(offsets)) if offsets else None,
-            )
-        )
+        run.flights.append(summary)
     return run
+
+
+def _process_one(
+    catalogue: Catalogue,
+    inbox: Path,
+    file: str,
+    key: FlightKey,
+    qnh: dict[tuple[str, date], float],
+    flights: dict[FlightKey, list[FlightResult]],
+) -> FlightResultSummary | None:
+    track = read_track(inbox / file)
+    window = flight_window(track)
+    day_qnh = qnh.get((key.contest_slug, key.day))
+    altitude = altitude_msl(track, day_qnh, window[0] if window else None)
+    phases = split_flight(track, altitude.alt_m_msl, altitude.alt_gps_m_msl)
+    if phases is None:
+        return None
+    results = flights.get(key)
+    span = flight_span(catalogue, results)[0] if results else None
+    after = (track.t_s >= phases.release_s) & (track.t_s <= phases.landing_s)
+    heights = altitude.alt_m_msl[after]
+    finite = heights[np.isfinite(heights)]
+    offsets = [
+        c.top_gps_m - c.top_m
+        for c in phases.climbs
+        if math.isfinite(c.top_gps_m) and math.isfinite(c.top_m)
+    ]
+    return FlightResultSummary(
+        flight_id=flight_id(key),
+        file=file,
+        key=key,
+        scored=results is not None,
+        wingspan_m=span,
+        altitude=altitude,
+        phases=phases,
+        max_alt_m=float(finite.max()) if len(finite) else math.nan,
+        min_alt_after_release_m=float(finite.min()) if len(finite) else math.nan,
+        warm_air_offset_m=float(np.median(offsets)) if offsets else None,
+        qnh_hpa=day_qnh,
+        bad_fixes=track.bad_fixes,
+    )

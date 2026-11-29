@@ -116,7 +116,7 @@ class Sim:
             hh, mm, ss = t // 3600, t % 3600 // 60, t % 60
             lat_txt = f"{int(lat):02d}{round((lat % 1) * 60_000):05d}N"
             lon_txt = f"{int(lon):03d}{round((lon % 1) * 60_000):05d}E"
-            pressure = round(qnh_to_pressure_altitude(alt, self.qnh))
+            pressure = 0 if math.isnan(alt) else round(qnh_to_pressure_altitude(alt, self.qnh))
             gps_txt = round(gps + GEOID)
             lines.append(
                 f"B{hh:02d}{mm:02d}{ss:02d}{lat_txt}{lon_txt}A{pressure:05d}{gps_txt:05d}"
@@ -125,9 +125,20 @@ class Sim:
         return "\n".join(lines) + "\n"
 
 
-def standard_flight(**kwargs: float) -> Sim:
+def standard_flight(
+    *,
+    qnh: float = 1014.0,
+    wind_from_deg: float = 270.0,
+    wind_kmh: float = 0.0,
+    warm_air_m_per_km: float = 0.0,
+) -> Sim:
     """Tow to ~1250 m, glide, two thermals (2.0 and 1.5 m/s), glide, land."""
-    sim = Sim(**kwargs)  # type: ignore[arg-type]
+    sim = Sim(
+        qnh=qnh,
+        wind_from_deg=wind_from_deg,
+        wind_kmh=wind_kmh,
+        warm_air_m_per_km=warm_air_m_per_km,
+    )
     return (
         sim.ground(60)
         .tow(300)

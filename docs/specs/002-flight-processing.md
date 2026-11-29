@@ -93,6 +93,17 @@ and the comparison with top pilots (B-013/B-014).
 - Agent (internal): own IGC reader (the format is simple and we need full control over bad
   records) plus `numpy` for the vector maths; circling detected from sustained turn rate.
 
+## Changes to AC2/AC3 after the real data (waiting for the PO's OK)
+- AC2: the pressure/GPS cross-check is done **on the ground before takeoff** (limit 50 m),
+  because in flight a difference of ~150 m is normal in warm air. A logger's own datum
+  statement is honoured; only loggers without one get the datum guessed (noted, not flagged).
+  Short altitude dropouts (≤30 s) are interpolated; longer gaps, a log that starts at takeoff,
+  a missing release from tow or several flights in one log make the flight "not reliable".
+- Day values (AC6/AC7) use only reliable flights and state climbs **and flights** behind each
+  value; a value from one flight is weak even with many climbs.
+- AC3: reported as "engine sensor active" (MOP on some jets/turbos is not always the engine);
+  airbrake/landing-roll noise (ends <3 min before landing, <150 m above it, no climb) is ignored.
+
 ## Findings from the PO's real flights (CIM 2026 task 10, 25 logs)
 - **Warm air:** in flight, GPS height is about 150 m above the instrument (pressure + QNH) height
   at climb tops, while both agree on the ground. That is the known warm-air error of pressure

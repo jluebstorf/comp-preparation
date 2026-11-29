@@ -36,6 +36,7 @@ class Altitude:
     source: str  # "pressure+QNH", "pressure (no QNH)", "GPS (no pressure)"
     uncertain: bool
     reasons: tuple[str, ...]
+    notes: tuple[str, ...] = ()  # harmless remarks, e.g. a guessed GPS datum
 
 
 def pressure_to_qnh_altitude(alt_pressure_m: FloatArray, qnh_hpa: float) -> FloatArray:
@@ -45,34 +46,77 @@ def pressure_to_qnh_altitude(alt_pressure_m: FloatArray, qnh_hpa: float) -> Floa
     return result
 
 
-def _gps_above_geoid(track: Track, qnh_hpa: float | None) -> FloatArray:
-    """Some loggers (e.g. Oudie) do not say whether GPS altitude is above the ellipsoid or the
-    geoid, and some that say "ellipsoid" are wrong. Choose the datum that makes GPS agree with
-    pressure altitude on the ground; this only affects the GPS column, never the QNH altitude."""
+MAX_FILLED_GAP_S = 30.0
+
+
+def fill_short_gaps(t: FloatArray, values: FloatArray) -> tuple[FloatArray, float]:
+    """Interpolate gaps of missing altitude up to MAX_FILLED_GAP_S; longer gaps stay missing.
+    Returns the filled series and the longest gap (s) left unfilled."""
+    missing = ~np.isfinite(values)
+    if not missing.any() or missing.all():
+        return values, (float(t[-1] - t[0]) if missing.all() else 0.0)
+    filled = values.copy()
+    good = ~missing
+    filled[missing] = np.interp(t[missing], t[good], values[good])
+    longest = 0.0
+    padded = np.concatenate(([False], missing, [False]))
+    edges = np.flatnonzero(np.diff(padded.astype(np.int8)))
+    for a, b in zip(edges[::2], edges[1::2], strict=True):
+        before = t[a - 1] if a > 0 else t[a]
+        after = t[b] if b < len(t) else t[b - 1]
+        gap = float(after - before)
+        if gap > MAX_FILLED_GAP_S:
+            filled[a:b] = np.nan
+            longest = max(longest, gap)
+    return filled, longest
+
+
+def _gps_above_geoid(
+    track: Track, qnh_hpa: float | None, ground: slice
+) -> tuple[FloatArray, str | None]:
+    """GPS height above the geoid. If the logger states its datum (HFALG line) that is used.
+    Only loggers that do not state it (e.g. Oudie) get the datum chosen from the ground
+    comparison, and that choice is reported as a note."""
     raw = track.alt_gps_m
-    pressure = track.alt_pressure_m[:GROUND_FIXES]
+    if track.gps_datum_declared:
+        result: FloatArray = raw - (
+            GEOID_HEIGHT_RIETI_M if track.gps_altitude_is_ellipsoid else 0.0
+        )
+        return result, None
+    pressure = track.alt_pressure_m[ground]
     if qnh_hpa is not None:
         pressure = pressure_to_qnh_altitude(pressure, qnh_hpa)
-    ground_gps = raw[:GROUND_FIXES]
+    ground_gps = raw[ground]
     both = np.isfinite(pressure) & np.isfinite(ground_gps)
     if not both.any():
-        return raw - (GEOID_HEIGHT_RIETI_M if track.gps_altitude_is_ellipsoid else 0.0)
+        return raw.copy(), "GPS datum not stated by the logger; assumed geoid"
     offset = float(np.median(ground_gps[both] - pressure[both]))
     ellipsoid = abs(offset - GEOID_HEIGHT_RIETI_M) < abs(offset)
-    result: FloatArray = raw - (GEOID_HEIGHT_RIETI_M if ellipsoid else 0.0)
-    return result
+    guessed: FloatArray = raw - (GEOID_HEIGHT_RIETI_M if ellipsoid else 0.0)
+    datum = "ellipsoid" if ellipsoid else "geoid"
+    return guessed, f"GPS datum not stated by the logger; {datum} assumed from the ground check"
 
 
-def altitude_msl(track: Track, qnh_hpa: float | None) -> Altitude:
+def altitude_msl(track: Track, qnh_hpa: float | None, takeoff_index: int | None = None) -> Altitude:
+    """``takeoff_index``: fixes before it are on the ground and used for the cross-check. If the
+    log starts (almost) at takeoff there is no ground check, and that is a reason."""
     reasons: list[str] = []
-    gps = _gps_above_geoid(track, qnh_hpa)
+    notes: list[str] = []
+    if takeoff_index is None:
+        ground = slice(0, GROUND_FIXES)
+    else:
+        ground = slice(max(0, takeoff_index - GROUND_FIXES), takeoff_index)
+    gps, datum_note = _gps_above_geoid(track, qnh_hpa, ground)
+    if datum_note:
+        notes.append(datum_note)
+    gps, _ = fill_short_gaps(track.t_s, gps)
     pressure_ok = np.isfinite(track.alt_pressure_m)
     if pressure_ok.mean() < 0.9:
         if np.isfinite(gps).mean() < 0.9:
             reasons.append("neither pressure nor GPS altitude is recorded for most of the flight")
         else:
             reasons.append("no pressure altitude recorded; GPS altitude used")
-        return Altitude(gps, gps, "GPS (no pressure)", True, tuple(reasons))
+        return Altitude(gps, gps, "GPS (no pressure)", True, tuple(reasons), tuple(notes))
     if qnh_hpa is None:
         alt = track.alt_pressure_m.copy()
         source = "pressure (no QNH)"
@@ -80,7 +124,13 @@ def altitude_msl(track: Track, qnh_hpa: float | None) -> Altitude:
     else:
         alt = pressure_to_qnh_altitude(track.alt_pressure_m, qnh_hpa)
         source = "pressure+QNH"
-    ground = slice(0, GROUND_FIXES)
+    alt, longest_gap = fill_short_gaps(track.t_s, alt)
+    if longest_gap > 0:
+        reasons.append(f"altitude missing for {longest_gap:.0f} s in one stretch")
+    elif not np.isfinite(alt).all():
+        reasons.append("altitude missing in parts of the log")
+    if ground.stop - ground.start < 5:
+        reasons.append("the log starts at takeoff, so the altitude cannot be checked on the ground")
     both = np.isfinite(alt[ground]) & np.isfinite(gps[ground])
     if not both.any():
         reasons.append("no GPS altitude on the ground to cross-check the pressure altitude")
@@ -91,4 +141,4 @@ def altitude_msl(track: Track, qnh_hpa: float | None) -> Altitude:
                 f"on the ground pressure and GPS altitude differ by {offset:+.0f} m (wrong QNH or "
                 "faulty sensor?)"
             )
-    return Altitude(alt, gps, source, bool(reasons), tuple(reasons))
+    return Altitude(alt, gps, source, bool(reasons), tuple(reasons), tuple(notes))
