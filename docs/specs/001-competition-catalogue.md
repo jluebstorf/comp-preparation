@@ -1,7 +1,7 @@
 # Spec 001 · Competition catalogue from saved SoaringSpot pages
 
 - **Backlog item**: B-002
-- **Status**: Confirmed by PO (2026-11-29) → Built (2026-11-29)
+- **Status**: Confirmed by PO (2026-11-29) → Built and reviewed (2026-11-29)
 - **Size**: M
 
 ## Summary (plain language)
