@@ -1,0 +1,11 @@
+# Keeps dependencies patched. During /kickoff the agent adds the stack's ecosystem
+# (e.g. npm, pip, uv, gomod, nuget, gradle) with the same schedule.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

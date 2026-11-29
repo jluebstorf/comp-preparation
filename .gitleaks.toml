@@ -1,0 +1,11 @@
+# Secret scan (the secret-scan job in .github/workflows/ci.yml): gitleaks' default rules.
+# Add an allowlist entry only for a committed value that is provably not a secret, with the reason.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Committed example values, not secrets"
+paths = [
+  # Placeholders only (enforced by the guardrail hooks).
+  '''(^|/)\.env\.example$''',
+]

@@ -1,0 +1,44 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+secrets.*
+service-account*.json
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Dependencies & build output
+node_modules/
+.pnpm-store/
+dist/
+build/
+out/
+.next/
+.expo/
+coverage/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+.turbo/
+.vercel/
+*.tsbuildinfo
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+*.log
+
+# Claude Code: team-mode worktrees and per-session hook state
+.claude/worktrees/
+.claude/state/
