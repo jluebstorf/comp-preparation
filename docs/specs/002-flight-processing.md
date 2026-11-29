@@ -93,7 +93,7 @@ and the comparison with top pilots (B-013/B-014).
 - Agent (internal): own IGC reader (the format is simple and we need full control over bad
   records) plus `numpy` for the vector maths; circling detected from sustained turn rate.
 
-## Changes to AC2/AC3 after the real data (waiting for the PO's OK)
+## Changes to AC2/AC3 after the real data (confirmed by PO 2026-11-29)
 - AC2: the pressure/GPS cross-check is done **on the ground before takeoff** (limit 50 m),
   because in flight a difference of ~150 m is normal in warm air. A logger's own datum
   statement is honoured; only loggers without one get the datum guessed (noted, not flagged).
