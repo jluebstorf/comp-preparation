@@ -52,8 +52,8 @@ def summary_lines(
         "(daily pages only for classes you have started)"
     )
     for slug, classes in sorted(missing.not_started.items()):
-        contest = catalogue.contests.get(slug)
-        label = f"{contest.name} {contest.year or ''}".strip() if contest else slug
+        found = catalogue.contests.get(slug)
+        label = f"{found.name} {found.year or ''}".strip() if found else slug
         lines.append(f"  Classes not started in {label}: {', '.join(classes)}")
     if missing.unknown_gliders:
         lines.append(

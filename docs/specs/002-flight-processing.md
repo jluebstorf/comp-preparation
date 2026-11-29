@@ -1,7 +1,7 @@
 # Spec 002 · Flight processing: climbs, glides, wind and cloudbase
 
 - **Backlog item**: B-005
-- **Status**: Draft (2026-11-29), waiting for PO confirmation
+- **Status**: Confirmed by PO (2026-11-29) → Built (2026-11-29)
 - **Size**: L
 
 ## Summary (plain language)
@@ -93,10 +93,34 @@ and the comparison with top pilots (B-013/B-014).
 - Agent (internal): own IGC reader (the format is simple and we need full control over bad
   records) plus `numpy` for the vector maths; circling detected from sustained turn rate.
 
-## Open questions
-- Exact thresholds (turn rate, minimum climb duration) are tuned on the PO's CIM 2026 task 10
-  flights and then fixed in tests.
+## Findings from the PO's real flights (CIM 2026 task 10, 25 logs)
+- **Warm air:** in flight, GPS height is about 150 m above the instrument (pressure + QNH) height
+  at climb tops, while both agree on the ground. That is the known warm-air error of pressure
+  altimeters (≈4 % per 10 °C above standard). So the cross-check in AC2 is done **on the ground**
+  (wrong QNH / faulty sensor), and every climb stores both heights (`top_m` instrument,
+  `top_gps_m` geometric). Safety heights against terrain (B-006) must decide which to use; the
+  instrument height under-reads in warm air, which is conservative for terrain clearance, while
+  heights given to the pilot must be in instrument terms.
+- **Engine sensors:** ENL rises on tow (tow-plane noise) and on landing (airbrakes, roll); MOP on
+  some turbo/jet gliders shows short "active" periods. Only signals between release and landing
+  and more than 100 m above landing height count; they are reported as "engine sensor active"
+  and excluded from climbs/glides.
+- **GPS datum:** some loggers (Oudie) do not state ellipsoid or geoid; the datum is chosen from
+  the ground comparison (affects only the GPS column).
+- **Wind:** fitted from the ground-speed circle while circling (two full circles, plausible
+  airspeed, low scatter); day values are vector means with a steadiness measure ("variable").
+- Thresholds (turn rate 6 °/s, min. 20 s circling, release after ≥200 m tow gain and the first
+  sink or turn) give release heights of 1150–1300 m against 1190 m in the task notes.
 
 ## Test mapping (filled in after build)
 | AC | Test(s) | Status |
 |---|---|---|
+| AC1 | `test_fixes_are_read_with_altitudes_and_engine_sensors`, `test_unreadable_logs_raise_a_plain_reason`, `test_log_with_many_broken_fixes_is_rejected`, `test_unreadable_log_is_reported_and_others_processed` | ✅ |
+| AC2 | `test_qnh_correction_matches_the_standard_atmosphere`, `test_altitude_uses_pressure_and_qnh`, `test_warm_air_difference_in_flight_is_not_a_problem`, `test_wrong_qnh_is_caught_on_the_ground`, `test_missing_qnh_is_flagged` | ✅ |
+| AC3 | `test_engine_run_in_flight_is_excluded_and_reported`, `test_tow_and_landing_noise_are_not_engine_runs` | ✅ |
+| AC4 | `test_thermals_are_found_with_their_climb_rate`, `test_glides_give_distance_and_glide_ratio`, `test_straight_flight_has_no_climbs` | ✅ |
+| AC5 | `test_command_writes_flights_climbs_glides_and_day_values`, `test_flight_summary_values` | ✅ |
+| AC6 | `test_wind_from_circling_matches_the_simulated_wind`, `test_day_wind_counts_climbs_and_marks_weak_values` | ✅ |
+| AC7 | `test_day_climb_tops_are_median_and_top_ten_percent`, `test_command_writes_flights_climbs_glides_and_day_values` (label) | ✅ |
+| AC8 | `test_compare_page_lists_chosen_flights_with_empty_seeyou_columns`, `test_compare_with_unknown_flight_fails` — PO's check against SeeYou still to do | ⚠️ PO |
+| AC9 | `test_rerun_replaces_results`, `test_output_outside_data_is_refused`, `test_flights_command_is_offline` | ✅ |

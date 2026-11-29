@@ -41,6 +41,17 @@ def build_parser() -> argparse.ArgumentParser:
         default=DATA_DIR / "catalogue",
         help="output folder; must be inside data/ (default: data/catalogue)",
     )
+    flights = commands.add_parser(
+        "flights", help="split matched flight logs into climbs and glides; day wind and climb tops"
+    )
+    flights.add_argument("inbox", nargs="?", type=Path, default=DATA_DIR / "inbox")
+    flights.add_argument("--out", type=Path, default=DATA_DIR / "flights")
+    flights.add_argument(
+        "--compare",
+        nargs="+",
+        metavar="FILE",
+        help="flight log file names (e.g. 68F_TM.igc) to put on the SeeYou comparison page",
+    )
     return parser
 
 
@@ -48,7 +59,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "catalogue":
         return run_catalogue(args.inbox, args.out, args.wingspan)
-    print("comp-prep is set up. Commands: catalogue (see comp-prep --help).")
+    if args.command == "flights":
+        return run_flights(args.inbox, args.out, args.compare or [])
+    print("comp-prep is set up. Commands: catalogue, flights (see comp-prep --help).")
     return 0
 
 
@@ -101,6 +114,40 @@ def run_catalogue(inbox: Path, out: Path, wingspan: float | None) -> int:
         print(line)
     print(f"Catalogue written to {out / 'catalogue.duckdb'}; checklist: {out / 'missing.html'}")
     return 1 if catalogue.problems else 0
+
+
+def run_flights(inbox: Path, out: Path, compare: list[str]) -> int:
+    from comp_prep.catalogue.builder import build_catalogue
+    from comp_prep.flights.daystats import day_climb_tops, day_winds
+    from comp_prep.flights.processing import process_flights
+    from comp_prep.flights.report import summary_lines, write_compare_page
+    from comp_prep.flights.store import write_flights
+
+    if not out.resolve().is_relative_to(DATA_DIR.resolve()):
+        print(f"Refusing to write outside {DATA_DIR}/: flight data must stay in the data folder.")
+        return 2
+    if not inbox.is_dir():
+        print(f"{inbox} does not exist. Run `comp-prep catalogue` first.")
+        return 2
+    catalogue = build_catalogue(inbox)
+    run = process_flights(catalogue, inbox)
+    climbs = run.dated_climbs()
+    winds, tops = day_winds(climbs), day_climb_tops(climbs)
+    write_flights(run, winds, tops, out / "flights.duckdb")
+    for line in summary_lines(run, winds, tops):
+        print(line)
+    print(f"Results written to {out / 'flights.duckdb'}")
+    exit_code = 1 if run.problems else 0
+    if compare:
+        wanted = {name.rsplit("/", 1)[-1] for name in compare}
+        chosen = [f for f in run.flights if f.file.rsplit("/", 1)[-1] in wanted]
+        missing = wanted - {f.file.rsplit("/", 1)[-1] for f in chosen}
+        if missing:
+            print(f"Not found among processed flights: {', '.join(sorted(missing))}")
+            exit_code = 1
+        write_compare_page(chosen, out / "compare.html")
+        print(f"Comparison page: {out / 'compare.html'}")
+    return exit_code
 
 
 if __name__ == "__main__":  # pragma: no cover
