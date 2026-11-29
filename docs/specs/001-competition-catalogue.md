@@ -137,6 +137,9 @@ The tool recognises each page's type by its content, so pages need no renaming o
   then a Club class as fallback (Club classes also admit e.g. 17 m gliders). In mixed classes
   (Corsa, Open) unclear names stay "please classify". Stored as `flights.wingspan_m` with
   `wingspan_source` (class / name / type).
+- HPH 304MS (Corsa, CCR 2025) stays "span unknown" and is left out of 15 m data (PO, 2026-11-29).
+  Checked against all saved 2025-2026 pages: Corsa is fully mixed (15 to 20 m, span usually written
+  in the name); Club classes contain a Janus C (20 m) and a DG 600 17m, so Club stays a fallback.
 - Practice days (SoaringSpot "practice-N") are read and stored with negative task numbers
   (practice 1 = -1); they are kept out of result statistics but their flights stay available.
 - Flight logs are matched by SoaringSpot's file name and date. A different CN or glider name typed
