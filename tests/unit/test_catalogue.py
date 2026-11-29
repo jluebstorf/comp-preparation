@@ -650,3 +650,19 @@ def test_club_class_is_only_a_fallback_for_unclear_names(full_inbox: Path) -> No
     page = _page("club", "LS 3-17")
     (full_inbox / "test-2026" / "pages" / "club2.html").write_text(page, encoding="utf-8")
     assert _flight_span_of(full_inbox, "VV") == (15.0, "class")
+
+
+# Bug 2026-11-29 (PO's first run on the Mac): empty competition folders crashed the write -------
+
+
+def test_empty_competition_folders_build_an_empty_catalogue(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name in ("cim-2026", "ccr-2026"):
+        (tmp_path / "data" / "inbox" / name).mkdir(parents=True)
+    assert main(["catalogue"]) == 0
+    out = capsys.readouterr().out
+    assert "Competitions: 0" in out
+    assert Path("data/catalogue/catalogue.duckdb").is_file()
+    assert (tmp_path / "data" / "inbox" / "cim-2026" / "pages").is_dir()

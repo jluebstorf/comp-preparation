@@ -61,8 +61,9 @@ def write_catalogue(catalogue: Catalogue, path: Path) -> None:
         tmp.unlink()
     with duckdb.connect(str(tmp)) as con:
         con.execute(_SCHEMA)
-        con.executemany(
-            "INSERT INTO contests VALUES (?, ?, ?, ?, ?, ?)",
+        _insert(
+            con,
+            "contests",
             [
                 [c.slug, c.soaringspot_id, c.name, c.location, c.dates_text, c.year]
                 for c in catalogue.contests.values()

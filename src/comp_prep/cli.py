@@ -88,11 +88,14 @@ def run_catalogue(inbox: Path, out: Path, wingspan: float | None) -> int:
     try:
         write_catalogue(catalogue, out / "catalogue.duckdb")
         write_missing_page(catalogue, missing, out / "missing.html", glider_filter)
-    except (OSError, duckdb.Error) as error:
+    except duckdb.IOException as error:
         print(
-            f"Could not write the catalogue to {out}/ ({error}). Close any program that has "
-            "catalogue.duckdb open and run the command again."
+            f"Could not write the catalogue to {out}/ ({error}). If another program has "
+            "catalogue.duckdb open, close it and run the command again."
         )
+        return 1
+    except (OSError, duckdb.Error) as error:
+        print(f"Could not write the catalogue to {out}/ ({error}). Please report this message.")
         return 1
     for line in summary_lines(catalogue, glider_filter, missing):
         print(line)
