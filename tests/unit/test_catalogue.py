@@ -597,3 +597,43 @@ def test_files_outside_the_expected_folders_are_mentioned(
 def test_span_variants_are_not_counted_as_15_m(glider: str) -> None:
     assert wingspan_m(glider) != 15.0
     assert wingspan_m(glider) is None
+
+
+# PO decision 2026-11-29 (option A): the class decides the span when the name is unclear --------
+
+
+def _flight_span_of(inbox: Path, cn: str) -> tuple[float | None, str]:
+    from comp_prep.catalogue.builder import flight_span
+
+    catalogue = build_catalogue(inbox)
+    results = next(r for k, r in catalogue.flights().items() if k.cn == cn)
+    return flight_span(catalogue, results)
+
+
+def _page(cls: str, glider: str, cn: str = "VV") -> str:
+    return daily_html(cls, 2, "2026-08-06", [Row("1.", cn, "Pilot Victor", glider)])
+
+
+def test_span_variant_in_a_15m_class_counts_as_15_m(full_inbox: Path) -> None:
+    page = _page("15m-trials", "LS 8-18")
+    (full_inbox / "test-2026" / "pages" / "trials2.html").write_text(page, encoding="utf-8")
+    assert _flight_span_of(full_inbox, "VV") == (15.0, "class")
+
+
+def test_span_variant_in_a_mixed_class_stays_unknown(full_inbox: Path) -> None:
+    page = _page("corsa", "LS 8-18")
+    (full_inbox / "test-2026" / "pages" / "corsa2.html").write_text(page, encoding="utf-8")
+    assert _flight_span_of(full_inbox, "VV") == (None, "unknown")
+
+
+def test_explicit_span_in_the_name_beats_the_club_class(full_inbox: Path) -> None:
+    page = _page("club", "DG 600 17m")
+    (full_inbox / "test-2026" / "pages" / "club2.html").write_text(page, encoding="utf-8")
+    assert _flight_span_of(full_inbox, "VV") == (17.0, "name")
+
+
+def test_flight_in_corsa_and_15m_trials_uses_the_trials_class(full_inbox: Path) -> None:
+    pages = full_inbox / "test-2026" / "pages"
+    pages.joinpath("corsa2.html").write_text(_page("corsa", "Ventus-2c"), encoding="utf-8")
+    pages.joinpath("trials2.html").write_text(_page("15m-trials", "Ventus-2c"), encoding="utf-8")
+    assert _flight_span_of(full_inbox, "VV") == (15.0, "class")

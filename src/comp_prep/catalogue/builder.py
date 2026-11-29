@@ -7,12 +7,13 @@ skipped as a whole; nothing is guessed.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-from comp_prep.catalogue.gliders import wingspan_m
+from comp_prep.catalogue.gliders import explicit_span_m, wingspan_m
 from comp_prep.catalogue.igc_header import parse_igc_name, read_igc_header
 from comp_prep.catalogue.models import (
     KIND_OTHER_SOARINGSPOT,
@@ -132,6 +133,36 @@ def flight_glider(results: list[FlightResult]) -> str:
     """The glider name to use for a flight: the first (by class) whose span is known."""
     known = [r.glider for r in results if wingspan_m(r.glider) is not None]
     return known[0] if known else results[0].glider
+
+
+# Classes in which only 15 m gliders fly (PO, 2026-11-29: pilots often enter e.g. an "LS 8-18" or
+# "LS 3-17" but fly it with 15 m tips; the class they are scored in tells the span).
+_15M_CLASS = re.compile(r"15\s*m|standard|\bstd\b|\bclub\b", re.IGNORECASE)
+
+
+def is_15m_class(class_slug: str, class_name: str) -> bool:
+    return bool(_15M_CLASS.search(class_name) or _15M_CLASS.search(class_slug.replace("-", " ")))
+
+
+def flight_span(catalogue: Catalogue, results: list[FlightResult]) -> tuple[float | None, str]:
+    """Wingspan of one flight and where it comes from, in this order:
+    1. a span written in the glider name ("DG 600 17m") - "name";
+    2. a well-known type with a single span ("Ventus-2a") - "type";
+    3. scored in a 15 m / Standard / Club class (covers "LS 8-18" flown with 15 m tips) - "class";
+    otherwise unknown, and the PO is asked to classify it."""
+    for result in results:
+        explicit = explicit_span_m(result.glider)
+        if explicit is not None:
+            return explicit, "name"
+    for result in results:
+        span = wingspan_m(result.glider)
+        if span is not None:
+            return span, "type"
+    for result in results:
+        day = catalogue.task_days.get((result.contest_slug, result.class_slug, result.task_number))
+        if is_15m_class(result.class_slug, day.class_name if day else ""):
+            return 15.0, "class"
+    return None, "unknown"
 
 
 def flight_id(key: FlightKey) -> str:
@@ -427,11 +458,10 @@ def _match_one(
 class GliderFilter:
     wingspan_m: float | None
 
-    def accepts(self, glider: str) -> bool | None:
-        """True/False, or None when the glider's span is unknown."""
+    def accepts(self, span: float | None) -> bool | None:
+        """True/False, or None when the flight's span is unknown."""
         if self.wingspan_m is None:
             return True
-        span = wingspan_m(glider)
         if span is None:
             return None
         return abs(span - self.wingspan_m) < 0.05
@@ -474,7 +504,7 @@ def missing_report(catalogue: Catalogue, glider_filter: GliderFilter) -> Missing
         catalogue.flights().items(), key=lambda kv: _key_order(kv[0])
     ):
         glider = flight_glider(results)
-        accepted = glider_filter.accepts(glider)
+        accepted = glider_filter.accepts(flight_span(catalogue, results)[0])
         if accepted is None:
             report.unknown_gliders.add(glider)
             continue

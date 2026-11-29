@@ -14,6 +14,7 @@ from comp_prep.catalogue.builder import (
     FlightKey,
     flight_glider,
     flight_id,
+    flight_span,
     handicap_scale,
     handicap_value,
 )
@@ -30,7 +31,7 @@ CREATE TABLE task_days (contest_slug VARCHAR, class_slug VARCHAR, class_name VAR
     distance_km DOUBLE, distance_min_km DOUBLE, distance_max_km DOUBLE, duration_text VARCHAR,
     turnpoints VARCHAR[], daily_path VARCHAR);
 CREATE TABLE flights (flight_id VARCHAR PRIMARY KEY, contest_slug VARCHAR, day DATE,
-    cn VARCHAR, glider VARCHAR, wingspan_m DOUBLE, classes VARCHAR[]);
+    cn VARCHAR, glider VARCHAR, wingspan_m DOUBLE, wingspan_source VARCHAR, classes VARCHAR[]);
 CREATE TABLE results (flight_id VARCHAR, contest_slug VARCHAR, class_slug VARCHAR,
     task_number INTEGER, day DATE,
     rank_text VARCHAR, status VARCHAR, cn VARCHAR, pilot VARCHAR, club VARCHAR, glider VARCHAR,
@@ -169,7 +170,7 @@ def write_catalogue(catalogue: Catalogue, path: Path) -> None:
                     key.day,
                     key.cn,
                     flight_glider(results),
-                    wingspan_m(flight_glider(results)),
+                    *flight_span(catalogue, results),
                     [r.class_slug for r in results],
                 ]
                 for key, results in catalogue.flights().items()

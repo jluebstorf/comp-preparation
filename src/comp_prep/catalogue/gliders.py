@@ -55,13 +55,21 @@ _KNOWN: tuple[tuple[str, float | None], ...] = (
 _EXACT = {"eta"}
 
 
-def wingspan_m(glider: str) -> float | None:
-    """Return the wingspan in metres, or None if it cannot be told from the type name."""
-    spans = _EXPLICIT.findall(glider)
+def explicit_span_m(glider: str) -> float | None:
+    """A span written out in the name ("JS3 15m", "DG 600 17m"), else None."""
     if re.search(r"\d{2}\s*/\s*\d{2}\s*m\b", glider, re.IGNORECASE):
         return None  # "15/18m": the name does not say which span was flown
-    if spans:
-        return float(spans[0].replace(",", "."))
+    spans = _EXPLICIT.findall(glider)
+    return float(spans[0].replace(",", ".")) if spans else None
+
+
+def wingspan_m(glider: str) -> float | None:
+    """Return the wingspan in metres, or None if it cannot be told from the type name."""
+    if re.search(r"\d{2}\s*/\s*\d{2}\s*m\b", glider, re.IGNORECASE):
+        return None
+    explicit = explicit_span_m(glider)
+    if explicit is not None:
+        return explicit
     if re.search(r"\bmini\b", glider, re.IGNORECASE) and "lak 17" in glider.lower():
         return 15.0
     key = re.sub(r"[^a-z0-9]", "", glider.lower())

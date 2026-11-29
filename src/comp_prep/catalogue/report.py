@@ -10,7 +10,7 @@ import html
 from collections import Counter
 from pathlib import Path
 
-from comp_prep.catalogue.builder import Catalogue, GliderFilter, MissingReport, flight_glider
+from comp_prep.catalogue.builder import Catalogue, GliderFilter, MissingReport, flight_span
 
 SOARINGSPOT = "https://www.soaringspot.com"
 
@@ -29,7 +29,7 @@ def summary_lines(
     flights_by_contest_class: Counter[tuple[str, str]] = Counter()
     unique_by_contest: Counter[str] = Counter()
     for key, results in catalogue.flights().items():
-        if glider_filter.accepts(flight_glider(results)) is not True:
+        if glider_filter.accepts(flight_span(catalogue, results)[0]) is not True:
             continue
         unique_by_contest[key.contest_slug] += 1
         for result in results:

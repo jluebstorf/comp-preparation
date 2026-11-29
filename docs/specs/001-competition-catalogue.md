@@ -131,6 +131,11 @@ The tool recognises each page's type by its content, so pages need no renaming o
   DuckDB). Libraries added: `duckdb` (MIT) and `beautifulsoup4` (MIT) for reading saved pages.
 - One flight scored in several classes is stored once in `flights` (key: competition, day, CN);
   every row in `results` carries its `flight_id`. Count flights, not result rows.
+- Wingspan of a flight (PO, 2026-11-29, option A): a span written in the name wins ("DG 600 17m");
+  then a well-known single-span type; then the class: a flight scored in a 15 m, Standard or Club
+  class counts as 15 m, because pilots often enter e.g. "LS 8-18" or "LS 3-17" but fly 15 m tips.
+  In mixed classes (Corsa, Open) unclear names stay "please classify". Stored as
+  `flights.wingspan_m` with `wingspan_source` (name / type / class).
 - Handicaps are stored with their scale (`factor` or `index`); index values from different classes
   may come from different lists, so compare handicaps only within one class.
 
