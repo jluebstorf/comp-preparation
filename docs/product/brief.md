@@ -60,7 +60,9 @@ MVP cut agreed: yes (2026-11-29), order as in the backlog
 - **Data stored**: competition flight logs (IGC files), tasks and results from SoaringSpot,
   terrain elevation, airfields, landables and airspace, historical weather, and the PO's own flights.
   **IGC files and results contain other pilots' names**, which is personal data. They are kept
-  locally for the PO's personal analysis only, are never committed to git and never published.
+  for the PO's personal analysis only and never published. Saved results pages may be kept in the
+  private repository (ADR-0007, 2026-11-29); IGC flight logs and derived databases are never
+  committed.
 - Login method: none (single local user)
 - Payments: none
 - External systems (read-only):
@@ -100,4 +102,4 @@ MVP cut agreed: yes (2026-11-29), order as in the backlog
 
 Answered on 2026-11-29: worst outcomes agreed; flight computer LX9070 (+ WeGlide Copilot);
 Mac; budget €0 (≤ €5 OK); no fixed timeline; Python (ADR-0005); GitHub repo is private
-(flight data and pilot names still never go into git).
+(ADR-0007: saved results pages may be in the private repo; flight logs never go into git).

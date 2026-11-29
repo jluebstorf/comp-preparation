@@ -17,7 +17,8 @@ useful band: stop climbing and go"**. Safety comes first.
    calculation. We only feed it better Rieti data.
 3. **Compare like with like.** Performance analysis focuses on Club class, and on gliders whose
    handicap is close to the LS3. Speeds are normalised by handicap.
-4. **Data stays private.** Raw flights and pilot names never go into git or anywhere public.
+4. **Data stays private.** Raw flights never go into git, and pilot names never go anywhere public
+   (saved results pages may be kept in the private repository, ADR-0007).
 5. **Small steps, each useful on its own.** Every phase ends with something the PO can look at.
 
 ## Data sources

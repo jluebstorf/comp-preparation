@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "Personal analysis of past Rieti gliding competitions to prepare for WGC 2027"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "beautifulsoup4>=4.15.0",
+    "duckdb>=2.0.1",
+    "numpy>=2.5.5",
+]
 
 [project.scripts]
 comp-prep = "comp_prep.cli:main"
