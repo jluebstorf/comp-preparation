@@ -10,6 +10,7 @@ from pathlib import Path
 
 from comp_prep.geo.checked_list import GONE, Entry, MergeResult
 from comp_prep.geo.checks import BLOCKING, SEVERITY, CheckedPoint
+from comp_prep.geo.cup import ORGANISERS
 from comp_prep.geo.openair import AirspaceFile
 from comp_prep.geo.ratings import COLOUR, Matched, Ratings
 from comp_prep.geo.terrain import ATTRIBUTION, TerrainLoad
@@ -36,7 +37,7 @@ def _rows(points: list[CheckedPoint], checked: dict[tuple[str, str], Entry]) -> 
     rows = []
     for p in suspicious(points):
         wp = p.waypoint
-        entry = checked.get((wp.name, wp.code)) if wp.landable else None
+        entry = checked.get((wp.name, wp.code)) if wp.landable and wp.source == ORGANISERS else None
         rating = p.rating
         rows.append(
             [
@@ -164,7 +165,7 @@ def rating_lines(
         ]
     else:
         categories = Counter(r.category for r in rated.ratings)
-        added = sum(1 for wp in matched.waypoints if wp.source != "organisers")
+        added = sum(1 for wp in matched.waypoints if wp.source != ORGANISERS)
         lines = [
             f"  Ratings ({path.name}): {len(rated.ratings)} fields — "
             + ", ".join(f"Kat {c} ({COLOUR[c]}) {categories[c]}" for c in sorted(COLOUR))

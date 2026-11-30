@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from comp_prep.geo.cup import Waypoint
+from comp_prep.geo.cup import ORGANISERS, Waypoint
 from comp_prep.geo.geometry import distance_m
 from comp_prep.geo.ratings import OLD_BEFORE_YEAR, Matched, Rating
 from comp_prep.geo.terrain import Terrain
@@ -175,19 +175,22 @@ def resolve_duplicates(
         wp = points[i].waypoint
         return (wp.name, wp.code)
 
+    def checked_by_po(i: int) -> bool:  # the checked list holds organisers' fields only
+        return points[i].waypoint.source == ORGANISERS and key(i) in checked_yes
+
     def same_key(i: int, j: int) -> bool:  # ignoring case: "FIELD" and "Field" cannot be told apart
         return tuple(x.strip().lower() for x in key(i)) == tuple(x.strip().lower() for x in key(j))
 
     resolved = []
     for i, point in enumerate(points):
         twins = [f.twin for f in point.findings if f.kind == DUPLICATE and f.twin is not None]
-        if not twins or key(i) not in checked_yes:
+        if not twins or not checked_by_po(i):
             resolved.append(point)
             continue
         twin_names = ", ".join(f"'{points[j].waypoint.name}'" for j in twins)
         if any(same_key(i, j) for j in twins):
             note = "same name and code twice: cannot tell the entries apart"
-        elif any(key(j) in checked_yes for j in twins):
+        elif any(checked_by_po(j) for j in twins):
             note = f"you checked both this entry and {twin_names}: set one back to no"
         elif not all(_same_place(point.waypoint, points[j].waypoint) for j in twins):
             note = f"{twin_names} gives a different position or elevation: check which is right"

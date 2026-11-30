@@ -191,9 +191,9 @@ def test_organisers_field_takes_the_nearest_rating_within_300_m() -> None:
     matched = attach(organisers, ratings)
 
     assert matched.rating[1].field.name == "Near"  # FIELD
-    # The farther one is not lost: it becomes a field of its own, flagged as a possible match.
-    assert [w.name for w in matched.waypoints] == ["HOME", "FIELD", "001TP", "Far"]
-    assert "'FIELD'" in matched.possible_match[3]
+    # The farther one describes the same field: it is not added again, FIELD carries a note.
+    assert [w.name for w in matched.waypoints] == ["HOME", "FIELD", "001TP"]
+    assert "'Far'" in matched.possible_match[1] and "is not used" in matched.possible_match[1]
 
 
 def test_catalogue_field_beyond_300_m_is_added_and_within_1_km_flagged(
@@ -458,3 +458,63 @@ def test_failure_to_count_usable_fields_is_unknown_not_zero(
     assert _run(tmp_path, inbox) == 1
     out = capsys.readouterr().out
     assert "Usable for safety heights: UNKNOWN" in out and "Usable for safety heights: 0" not in out
+
+
+def test_second_catalogue_entry_near_a_rated_field_is_not_added_again(
+    tmp_path: Path, inbox: Path
+) -> None:
+    _write_catalogue(
+        inbox,
+        _catalogue_line("Campo (Kat A 2021)", "4230.090N"),  # 167 m
+        _catalogue_line("Campo bis (Kat A 2021)", NEAR),  # 185 m: would be a duplicate of FIELD
+        _catalogue_line("Campo ter (Kat A 2021)", "4230.130N"),  # 241 m: would count it twice
+    )
+    _run(tmp_path, inbox)
+    _mark(tmp_path, "FIELD", "yes")
+    _run(tmp_path, inbox)
+
+    safe = _safe(tmp_path)
+    assert set(safe) == {"FIELD"} and safe["FIELD"].basis == CHECKED_BY_PO
+    notes = "; ".join(safe["FIELD"].warnings)
+    assert "'Campo bis'" in notes and "'Campo ter'" in notes and "is not used" in notes
+
+
+@pytest.mark.parametrize(("lat", "matched"), [("4230.157N", True), ("4230.167N", False)])
+def test_match_limit_is_300_m(tmp_path: Path, inbox: Path, lat: str, matched: bool) -> None:
+    # 0.157' = 291 m, 0.167' = 309 m from FIELD
+    _write_catalogue(inbox, _catalogue_line("Campo (Kat A 2021)", lat))
+    _run(tmp_path, inbox)
+    assert set(_safe(tmp_path)) == ({"FIELD"} if matched else {"Campo"})
+
+
+@pytest.mark.parametrize(("lat", "flagged"), [("4230.534N", True), ("4230.545N", False)])
+def test_possible_match_limit_is_1_km(tmp_path: Path, inbox: Path, lat: str, flagged: bool) -> None:
+    # 0.534' = 990 m, 0.545' = 1010 m from FIELD
+    _write_catalogue(inbox, _catalogue_line("Campo (Kat A 2021)", lat))
+    _run(tmp_path, inbox)
+    warnings = _safe(tmp_path)["Campo"].warnings
+    assert any(w.startswith(POSSIBLE_MATCH) for w in warnings) is flagged
+
+
+def test_rating_from_2014_is_old(tmp_path: Path, inbox: Path) -> None:
+    _write_catalogue(inbox, _catalogue_line("Campo (Kat A 2014)", NEAR))
+    _run(tmp_path, inbox)
+    assert any(w.startswith(OLD_RATING) for w in _safe(tmp_path)["FIELD"].warnings)
+
+
+def test_catalogue_field_never_inherits_the_po_check_of_a_same_named_field(
+    tmp_path: Path, inbox: Path
+) -> None:
+    # Same name and code as the organisers' FIELD, far away, and its elevation is not confirmed.
+    same = f'"FIELD (Kat A 2021)",FIELD,IT,{AWAY},01230.000E,900m,3,090,400m,50m,,"Wiese",,""'
+    _write_catalogue(inbox, same)
+    _run(tmp_path, inbox)
+    _mark(tmp_path, "FIELD", "yes")
+    _run(tmp_path, inbox)
+
+    db, checked = tmp_path / "data/geo/geo.duckdb", tmp_path / "landables" / "checked.csv"
+    safe = landables_for_safety(db, checked)
+    assert [(s.name, s.source) for s in safe] == [("FIELD", "organisers")]
+    rows = (tmp_path / "data/geo/suspicious-fields.csv").read_text("utf-8-sig").splitlines()
+    catalogue_row = next(r for r in rows if "streckenflug.at" in r and ",FIELD," in r)
+    assert ",yes," not in catalogue_row

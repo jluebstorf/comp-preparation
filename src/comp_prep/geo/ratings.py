@@ -105,10 +105,24 @@ def attach(organisers: list[Waypoint], ratings: list[Rating]) -> Matched:
                 f"catalogue field '{ratings[k].field.name}' is {gap_m:.0f} m away but is "
                 "matched with a nearer field; this one has no rating"
             )
+    # A catalogue entry within 300 m of an organisers' field that it did not get describes the same
+    # field: it is not added again (that would count the field twice or block it as a duplicate).
+    near_but_not_taken: dict[int, tuple[int, float]] = {}
+    for gap_m, i, k in pairs:
+        if gap_m > MATCH_M:
+            break
+        if k not in taken and k not in near_but_not_taken:
+            near_but_not_taken[k] = (i, gap_m)
+    for k, (i, gap_m) in sorted(near_but_not_taken.items()):
+        note = (
+            f"catalogue field '{ratings[k].field.name}' ({gap_m:.0f} m away) is not used: "
+            "another catalogue entry is nearer or was matched first"
+        )
+        possible[i] = f"{possible[i]}; {note}" if i in possible else note
     waypoints = list(organisers)
     landables = [wp for wp in organisers if wp.landable]
     for k, r in enumerate(ratings):
-        if k in taken:
+        if k in taken or k in near_but_not_taken:
             continue
         index = len(waypoints)
         waypoints.append(r.field)
