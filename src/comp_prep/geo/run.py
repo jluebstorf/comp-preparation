@@ -21,14 +21,16 @@ from comp_prep.geo.checks import (
     MAX_DISTANCE_FROM_RIETI_M,
     RIETI_LAT,
     RIETI_LON,
+    apply_ratings,
     check_points,
     resolve_duplicates,
 )
 from comp_prep.geo.cup import CupError, Waypoint, read_cup
 from comp_prep.geo.geometry import distance_m
 from comp_prep.geo.openair import OpenAirError, read_openair
-from comp_prep.geo.report import summary_lines, write_suspicious
-from comp_prep.geo.safety import file_sha256
+from comp_prep.geo.ratings import Ratings, attach, read_ratings
+from comp_prep.geo.report import rating_lines, summary_lines, write_suspicious
+from comp_prep.geo.safety import StaleDatabaseError, file_sha256, landables_for_safety
 from comp_prep.geo.store import Source, write_geo
 from comp_prep.geo.terrain import Fetch, Terrain, TerrainError, fetch_https, tiles_for_box
 
@@ -86,6 +88,26 @@ def find_inputs(inbox: Path, cup: Path | None = None, airspace: Path | None = No
     return GeoInputs(cup, airspace)
 
 
+RATINGS_FOLDERS = "streckenflug-*"
+
+
+def find_ratings(inbox: Path) -> Path | None:
+    """The streckenflug.at catalogue in the newest ``streckenflug-*`` folder, if there is one."""
+    folders = sorted(p for p in inbox.glob(RATINGS_FOLDERS) if p.is_dir())
+    if not folders:
+        return None
+    newest = folders[-1]
+    found = sorted(p for p in newest.iterdir() if p.suffix.lower() in (".cupx", ".cup"))
+    if not found:
+        raise GeoInputError(f"{newest} has no streckenflug.at catalogue (.cupx or .cup)")
+    cupx = [p for p in found if p.suffix.lower() == ".cupx"]
+    chosen = cupx or found
+    if len(chosen) > 1:
+        names = ", ".join(p.name for p in chosen)
+        raise GeoInputError(f"several catalogues in {newest}: {names}; choose one with --ratings")
+    return chosen[0]
+
+
 def terrain_tiles(landables: list[Waypoint]) -> list[tuple[int, int]]:
     near = [
         w
@@ -111,11 +133,14 @@ def run_geo(
     offline: bool,
     terrain_dir: Path,
     fetch: Fetch = fetch_https,
+    ratings: Path | None = None,
 ) -> int:
     try:
         inputs = find_inputs(inbox, cup, airspace)
         cup_path, airspace_path = inputs.cup, inputs.airspace
         waypoints = read_cup(cup_path)
+        ratings_path = ratings or find_ratings(inbox)
+        rated = read_ratings(read_cup(ratings_path).waypoints) if ratings_path else Ratings([], [])
         airspace_file = read_openair(airspace_path)
         list_existed = checked_path.exists()
         existing = read_checked_list(checked_path)
@@ -127,10 +152,12 @@ def run_geo(
         return 2
 
     landables = [w for w in waypoints.waypoints if w.landable]
+    matched = attach(waypoints.waypoints, rated.ratings)
     terrain = Terrain(terrain_dir)
     try:
-        load = terrain.prepare(terrain_tiles(landables), offline=offline, fetch=fetch)
-        points = check_points(waypoints.waypoints, terrain)
+        all_landables = [w for w in matched.waypoints if w.landable]
+        load = terrain.prepare(terrain_tiles(all_landables), offline=offline, fetch=fetch)
+        points = apply_ratings(check_points(matched.waypoints, terrain), matched)
     except (OSError, TerrainError) as error:
         print(
             f"Terrain could not be prepared ({error}); nothing was written. Check free disk "
@@ -147,6 +174,8 @@ def run_geo(
             Source("airspace", str(airspace_path), _sha(airspace_path)),
             Source("checked list", str(checked_path), file_sha256(checked_path)),
         ]
+        if ratings_path:
+            sources.append(Source("ratings", str(ratings_path), _sha(ratings_path)))
         write_geo(
             out / "geo.duckdb",
             sources=sources,
@@ -155,6 +184,7 @@ def run_geo(
             points=points,
             waypoint_problems=waypoints.problems,
             checked=merged.entries,
+            rating_problems=rated.problems,
         )
         write_suspicious(
             points, merged.entries, out / "suspicious-fields.html", out / "suspicious-fields.csv"
@@ -175,6 +205,8 @@ def run_geo(
     ):
         print(line)
     print(f"Waypoints from {cup_path.name}")
+    for line in rating_lines(ratings_path, rated, matched, _usable(out, checked_path)):
+        print(line)
     state = "created new" if not list_existed else "updated" if changed else "unchanged"
     print(f"Checked list read and written: {checked_path.resolve()} ({state})")
     lost = [e.name for e in merged.entries if e.status == GONE and e.checked == "yes"]
@@ -185,5 +217,19 @@ def run_geo(
             "code were not changed when the list was saved."
         )
     print(f"Database: {out / 'geo.duckdb'}; suspicious fields: {out / 'suspicious-fields.html'}")
-    problems = load.failed or airspace_file.problems or waypoints.problems
+    problems = load.failed or airspace_file.problems or waypoints.problems or rated.problems
     return 1 if problems else 0
+
+
+def _usable(out: Path, checked_path: Path) -> dict[str, int]:
+    """How many fields the safety function returns now, by basis (for the summary)."""
+    try:
+        safe = landables_for_safety(out / "geo.duckdb", checked_path)
+    except (StaleDatabaseError, duckdb.Error) as error:
+        print(f"Could not count the usable fields ({error}).")
+        return {}
+    counts: dict[str, int] = {}
+    for field in safe:
+        key = "checked by you" if field.basis == "checked by you" else f"rated {field.colour}"
+        counts[key] = counts.get(key, 0) + 1
+    return counts

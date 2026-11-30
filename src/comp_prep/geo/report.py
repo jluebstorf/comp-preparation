@@ -11,10 +11,15 @@ from pathlib import Path
 from comp_prep.geo.checked_list import GONE, Entry, MergeResult
 from comp_prep.geo.checks import BLOCKING, SEVERITY, CheckedPoint
 from comp_prep.geo.openair import AirspaceFile
+from comp_prep.geo.ratings import COLOUR, Matched, Ratings
 from comp_prep.geo.terrain import ATTRIBUTION, TerrainLoad
 
 _HEADER = ("worst finding", "name", "code", "type", "stated elevation m", "terrain m",
-           "findings", "checked by PO", "line in organisers' file")  # fmt: skip
+           "findings", "checked by PO", "rating", "source", "line in source file")  # fmt: skip
+RATINGS_NOTICE = (
+    "Field ratings: streckenflug.at Landewiesen catalogue, private use only (not to be copied or "
+    "passed on). Ratings do not replace your own inspection of a field."
+)
 
 
 def suspicious(points: list[CheckedPoint]) -> list[CheckedPoint]:
@@ -32,6 +37,7 @@ def _rows(points: list[CheckedPoint], checked: dict[tuple[str, str], Entry]) -> 
     for p in suspicious(points):
         wp = p.waypoint
         entry = checked.get((wp.name, wp.code)) if wp.landable else None
+        rating = p.rating
         rows.append(
             [
                 SEVERITY[p.worst],
@@ -42,6 +48,8 @@ def _rows(points: list[CheckedPoint], checked: dict[tuple[str, str], Entry]) -> 
                 _num(p.terrain_m),
                 "; ".join(f"{f.kind}: {f.reason}" for f in p.findings),
                 entry.checked if entry else "",
+                f"Kat {rating.category} {rating.year} ({rating.colour})" if rating else "",
+                wp.source,
                 str(wp.line),
             ]
         )
@@ -67,7 +75,7 @@ def write_suspicious(
         "sans-serif;margin:2rem}table{border-collapse:collapse}td,th{border:1px solid #999;"
         "padding:.3rem .6rem;text-align:left;vertical-align:top}</style></head><body>",
         "<h1>Suspicious fields and turnpoints</h1>",
-        f"<p>{len(rows)} of {len(points)} points in the organisers' file have a finding, "
+        f"<p>{len(rows)} of {len(points)} points have a finding, "
         "worst first. The organisers' data is not changed; check these by hand and write what "
         "you find in the notes column of <code>landables/checked.csv</code>. Fields with "
         f"<strong>{html.escape(blocking)}</strong> are never used for safety heights, even when "
@@ -78,7 +86,11 @@ def write_suspicious(
     ]
     for row in rows:
         parts.append("<tr>" + "".join(f"<td>{html.escape(cell)}</td>" for cell in row) + "</tr>")
-    parts += ["</table>", f"<p><small>{html.escape(ATTRIBUTION)}</small></p></body></html>"]
+    parts += [
+        "</table>",
+        f"<p><small>{html.escape(ATTRIBUTION)}</small></p>",
+        f"<p><small>{html.escape(RATINGS_NOTICE)}</small></p></body></html>",
+    ]
     html_path.write_text("\n".join(parts), encoding="utf-8")
 
 
@@ -139,3 +151,30 @@ def summary_lines(
 
 def _ref(level: object) -> str:
     return str(getattr(level, "reference", ""))
+
+
+def rating_lines(
+    path: Path | None, rated: Ratings, matched: Matched, usable: dict[str, int]
+) -> list[str]:
+    """Summary of the streckenflug.at ratings and of the fields usable for safety (AC9-AC11)."""
+    if path is None:
+        lines = [
+            "  No streckenflug.at catalogue found (data/inbox/streckenflug-*/): only fields you "
+            "checked can be used."
+        ]
+    else:
+        categories = Counter(r.category for r in rated.ratings)
+        added = sum(1 for wp in matched.waypoints if wp.source != "organisers")
+        lines = [
+            f"  Ratings ({path.name}): {len(rated.ratings)} fields — "
+            + ", ".join(f"Kat {c} ({COLOUR[c]}) {categories[c]}" for c in sorted(COLOUR))
+            + f"; {len(rated.ratings) - added} matched organisers' fields, {added} added as "
+            "fields of their own"
+        ]
+        if rated.problems:
+            lines.append(f"    {len(rated.problems)} catalogue line(s) could not be used:")
+            lines += [f"    - line {n}: {reason}" for n, reason in rated.problems]
+    total = sum(usable.values())
+    detail = ", ".join(f"{k} {v}" for k, v in sorted(usable.items()))
+    lines.append(f"  Usable for safety heights: {total}" + (f" ({detail})" if detail else ""))
+    return lines

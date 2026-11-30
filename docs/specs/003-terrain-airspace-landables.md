@@ -1,7 +1,7 @@
 # Spec 003 · Terrain, airspace and landable fields
 
 - **Backlog item**: B-004
-- **Status**: Draft (2026-11-29) → Confirmed by PO (2026-11-29) → Built (2026-11-29) → Shipped
+- **Status**: Draft (2026-11-29) → Confirmed by PO (2026-11-29) → Built (2026-11-29) → AC9-AC11 (streckenflug.at ratings) confirmed by PO (2026-11-30) → Shipped
 - **Size**: M
 
 ## Summary (plain language)
@@ -107,6 +107,34 @@ cards (B-006) and the cockpit files (B-007).
    the only file written into the repository is `landables/checked.csv`. The only network access is
    the terrain download, and only when a tile is missing; `--offline` forbids it.
 
+### Added 2026-11-30: streckenflug.at ratings (PO, ADR-0010)
+9. **AC9 – Read the catalogue**
+   Given a streckenflug.at catalogue (`.cupx` or `.cup`) in `data/inbox/streckenflug-*/`
+   (the newest folder; or chosen with `--ratings`)
+   When `comp-prep geo` runs
+   Then every field is read with its category (Kat A / B / C from the name), the year of the
+   rating, position, stated elevation, runway and description. A field whose name has no
+   category is listed as a problem with its line number, never guessed. Without a catalogue the
+   run works as before and says so. The file stays under `data/` (its terms: private use only).
+10. **AC10 – Match with the organisers' fields**
+    An organisers' landable field takes the rating of the nearest catalogue field within 300 m.
+    A catalogue field no organisers' field takes is added as a landable field of its own (source
+    "streckenflug.at"); if an organisers' landable field is 300 m to 1 km away, it gets the
+    finding **"possible match"**. Ratings older than 2015 get the finding **"old rating"**. A
+    rating whose stated elevation differs from the terrain at the field's position by more than
+    50 m (or has none) gets **"rating not confirmed"**. Catalogue fields go through the same
+    plausibility checks (AC4) and appear in the suspicious-field list and summary with their
+    source.
+11. **AC11 – Rated fields for safety**
+    `landables_for_safety` also returns fields that are not checked by the PO but have a rating
+    without "rating not confirmed", provided they have no blocking finding and a known terrain
+    height, and the PO has not set `checked = unusable` (a new value in the checked list; "no"
+    keeps meaning "not checked yet"). Each returned field says its basis ("checked by you" or
+    "rated by streckenflug.at YEAR, not checked by you"), its colour (Kat A green, Kat B yellow,
+    Kat C red = emergency only), the catalogue's description for Kat B and C, and its field
+    height = terrain at its position. The summary prints how many fields are usable and on
+    which basis.
+
 ## Out of scope
 - The map (B-015), the landable-field workbook with satellite view, slope, crops and access (B-022).
 - Cross-check against a public airspace database (later, per the PO).
@@ -135,6 +163,10 @@ cards (B-006) and the cockpit files (B-007).
   the phone number to the checked list.
 - PO, 2026-11-30: duplicates may be used through the one checked entry (ADR-0009); distance
   limit 500 km.
+- PO, 2026-11-30 (ADR-0010): the streckenflug.at catalogue rating stands in for the PO's check
+  until the manual pass before the competition; Kat A/B/C = green/yellow/red; ratings before
+  2015 used with a warning; 300 m automatic match, 300 m-1 km "possible match"; the field height
+  of a usable field is the terrain model at its position.
 - [ADR-0008](../decisions/0008-terrain-source-and-checked-landables.md): terrain source, reader
   library (`tifffile` + `imagecodecs`, not `rasterio`), and the guardrail test for AC6.
 
@@ -170,3 +202,6 @@ All tests in `tests/unit/test_geo.py` unless named otherwise; synthetic data onl
 | AC6 | `test_only_checked_fields_without_blocking_findings_are_used_for_safety`, `test_the_one_checked_entry_of_a_duplicate_pair_is_used_and_its_twin_is_not`, `test_duplicate_pair_with_both_entries_checked_is_not_used`, `test_duplicate_pair_that_disagrees_on_elevation_is_not_used`, `test_same_name_far_apart_is_not_the_same_place`, `test_same_name_and_code_twice_is_never_used`, `test_checked_fields_at_sea_far_away_or_without_terrain_are_never_used`, `test_field_to_be_checked_again_is_never_used`, `test_blocking_findings_are_exactly_the_agreed_three`, `test_safety_function_refuses_an_outdated_database`; guardrail `tests/guardrails/test_landables_only_via_safety_function.py` | ✅ |
 | AC7 | `test_command_loads_everything_and_prints_a_summary`, `test_suspicious_field_list_puts_landable_fields_and_worst_findings_first`, `test_failed_terrain_tile_makes_the_run_report_a_problem` | ✅ |
 | AC8 | `test_rerun_gives_the_same_result_and_works_offline`, `test_geo_command_refuses_to_write_outside_data`, `test_newest_competition_files_are_chosen_and_ambiguity_is_refused`; guardrail `test_no_flight_data_in_git.py` (database and tiles stay out of git) | ✅ |
+| AC9 | `tests/unit/test_geo_ratings.py`: `test_catalogue_name_gives_category_year_and_clean_name`, `test_catalogue_name_without_category_or_landable_type_is_reported_with_its_line`, `test_cupx_is_read_through_its_points_file`, `test_cupx_without_points_file_or_not_a_zip_is_an_error`, `test_run_without_a_catalogue_works_as_before_and_says_so`, `test_newest_catalogue_folder_is_used_and_two_catalogues_are_refused`, `test_catalogue_folder_without_a_catalogue_file_is_an_error`, `test_unreadable_catalogue_line_makes_the_run_report_a_problem`, `test_catalogue_fields_are_not_written_into_the_checked_list` | ✅ |
+| AC10 | `test_organisers_field_takes_the_nearest_rating_within_300_m`, `test_catalogue_field_beyond_300_m_is_added_and_within_1_km_flagged`, `test_same_name_in_both_sources_is_not_a_duplicate_but_twice_in_the_catalogue_is`, `test_rating_whose_height_disagrees_with_terrain_is_not_used`, `test_rating_within_50_m_of_terrain_is_confirmed`, `test_old_rating_is_used_with_a_warning_and_its_year`, `test_rating_from_2015_is_not_old`, `test_suspicious_list_shows_rating_and_source_and_the_terms` | ✅ |
+| AC11 | `test_rated_field_confirmed_by_terrain_is_used_with_terrain_height_and_basis`, `test_kat_b_is_yellow_with_its_caution_and_kat_c_is_red_emergency_only`, `test_po_unusable_vetoes_a_rated_field`, `test_po_check_comes_first_even_when_the_rating_is_not_confirmed`, `test_rating_does_not_release_a_duplicate_pair`; guardrail `test_landables_only_via_safety_function.py` (unchanged) | ✅ |

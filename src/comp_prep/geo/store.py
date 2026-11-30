@@ -15,6 +15,7 @@ import duckdb
 
 from comp_prep.geo.checked_list import Entry
 from comp_prep.geo.checks import CheckedPoint
+from comp_prep.geo.cup import ORGANISERS
 from comp_prep.geo.openair import AirspaceFile, Level
 from comp_prep.geo.terrain import TerrainLoad
 
@@ -30,14 +31,16 @@ CREATE TABLE waypoints (line INTEGER, name VARCHAR, code VARCHAR, kind VARCHAR,
     landable BOOLEAN, lat_deg DOUBLE, lon_deg DOUBLE, elevation_m DOUBLE, terrain_m DOUBLE,
     runway_dir_deg INTEGER, runway_length_m DOUBLE, frequency VARCHAR, description VARCHAR,
     checked VARCHAR, checked_on VARCHAR, notes VARCHAR, finding_kinds VARCHAR[],
-    findings VARCHAR[]);
+    findings VARCHAR[], source VARCHAR, rating_category VARCHAR, rating_year INTEGER,
+    rating_name VARCHAR, rating_description VARCHAR);
 CREATE TABLE waypoint_problems (line INTEGER, reason VARCHAR);
+CREATE TABLE rating_problems (line INTEGER, reason VARCHAR);
 """
 
 
 @dataclass(frozen=True)
 class Source:
-    kind: str  # "waypoints", "airspace" or "checked list"
+    kind: str  # "waypoints", "airspace", "checked list" or "ratings"
     file: str
     sha256: str
 
@@ -57,6 +60,7 @@ def write_geo(
     points: list[CheckedPoint],
     waypoint_problems: list[tuple[int, str]],
     checked: list[Entry],
+    rating_problems: list[tuple[int, str]] | None = None,
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp.duckdb")
@@ -92,7 +96,10 @@ def write_geo(
         rows = []
         for p in points:
             wp = p.waypoint
-            entry = status.get((wp.name, wp.code)) if wp.landable else None
+            entry = (
+                status.get((wp.name, wp.code)) if wp.landable and wp.source == ORGANISERS else None
+            )
+            rating = p.rating
             rows.append(
                 [
                     wp.line,
@@ -113,10 +120,16 @@ def write_geo(
                     entry.notes if entry else None,
                     p.kinds,
                     [f.reason for f in p.findings],
+                    wp.source,
+                    rating.category if rating else None,
+                    rating.year if rating else None,
+                    rating.field.name if rating else None,
+                    rating.field.description if rating else None,
                 ]
             )
         _insert(con, "waypoints", rows)
         _insert(con, "waypoint_problems", [list(p) for p in waypoint_problems])
+        _insert(con, "rating_problems", [list(p) for p in rating_problems or []])
     tmp.replace(path)
 
 

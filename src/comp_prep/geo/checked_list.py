@@ -1,6 +1,7 @@
 """The PO's list of checked landable fields, ``landables/checked.csv`` (spec 003, AC5).
 
-The PO owns ``checked`` (yes / no / re-check), ``checked_on`` and ``notes``; the tool never
+The PO owns ``checked`` (yes / no / re-check / unusable; "no" = not checked yet, "unusable" =
+the PO vetoes the field, ADR-0010), ``checked_on`` and ``notes``; the tool never
 overwrites them, except that a checked field the organisers have moved (> 100 m) or whose stated
 elevation changed (> 20 m) goes back to ``re-check``. The other columns are copied from the
 organisers' file. While a field is ``yes`` its position and elevation stay as the PO checked them,
@@ -35,7 +36,8 @@ COLUMNS = (
     "status",
 )
 _REQUIRED = ("name", "code", "latitude", "longitude", "elevation_m", "checked")
-CHECKED_VALUES = ("yes", "no", "re-check")
+CHECKED_VALUES = ("yes", "no", "re-check", "unusable")
+UNUSABLE = "unusable"
 MOVED_LIMIT_M = 100.0
 ELEVATION_LIMIT_M = 20.0
 GONE = "not in organisers' file"
@@ -148,7 +150,8 @@ def _entry(number: int, row: list[str], col: dict[str, int], *, decimal_comma: b
     checked = cell("checked").lower()
     if checked not in CHECKED_VALUES:
         raise CheckedListError(
-            f"line {number}: checked is '{cell('checked')}' for '{name}'; write yes, no or re-check"
+            f"line {number}: checked is '{cell('checked')}' for '{name}'; "
+            "write yes, no, re-check or unusable"
         )
     lat, lon = num("latitude", required=True), num("longitude", required=True)
     assert lat is not None and lon is not None  # noqa: S101 (required=True never returns None)

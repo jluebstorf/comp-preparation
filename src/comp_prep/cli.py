@@ -67,6 +67,12 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"your list of checked landable fields (default: {CHECKED_LIST})",
     )
     geo.add_argument(
+        "--ratings",
+        type=Path,
+        help="streckenflug.at field catalogue (.cupx/.cup; default: newest in "
+        "data/inbox/streckenflug-*/)",
+    )
+    geo.add_argument(
         "--offline", action="store_true", help="never download; use only terrain tiles on disk"
     )
     return parser
@@ -197,6 +203,7 @@ def run_geo_command(args: argparse.Namespace) -> int:
         airspace=args.airspace,
         offline=args.offline,
         terrain_dir=DATA_DIR / "terrain",
+        ratings=args.ratings,
     )
 
 
