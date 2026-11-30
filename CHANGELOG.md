@@ -8,7 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 ### Changed
 - Routes map in Google Earth: one label per climb area lists every route from there with its
   own commit height (e.g. "T5 → T2 2720 m · T4 3010 m · T9 3000 m") instead of one label per
-  line; thinner lines. The shared L'Aquila-Fucino corridor is readable again. No height changed.
+  line; thinner lines; smaller arrows that point the way each route is flown, one arrow where
+  lines end together; labels moved off danger symbols. The shared L'Aquila-Fucino corridor is
+  readable again. No height changed.
 
 ### Added
 - `comp-prep routes` (spec 005, step 2): routes between climb areas that 5+ pilots flew on 3+
