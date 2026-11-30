@@ -11,6 +11,7 @@ from comp_prep import __version__
 DATA_DIR = Path("data")
 CHECKED_LIST = Path("landables") / "checked.csv"
 SECTIONS_DIR = Path("sections")
+ROUTES_DIR = Path("routes")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -94,6 +95,12 @@ def build_parser() -> argparse.ArgumentParser:
         default=CHECKED_LIST,
         help=f"your list of checked landable fields (default: {CHECKED_LIST})",
     )
+    routes = commands.add_parser(
+        "routes", help="traffic, thermal and danger maps from the 15 m flights (spec 005)"
+    )
+    routes.add_argument("inbox", nargs="?", type=Path, default=DATA_DIR / "inbox")
+    routes.add_argument("--out", type=Path, default=DATA_DIR / "routes")
+    routes.add_argument("--settings", type=Path, default=ROUTES_DIR / "settings.toml")
     return parser
 
 
@@ -107,7 +114,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_geo_command(args)
     if args.command == "cards":
         return run_cards_command(args)
-    print("comp-prep is set up. Commands: catalogue, flights, geo, cards (see comp-prep --help).")
+    if args.command == "routes":
+        return run_routes_command(args)
+    print(
+        "comp-prep is set up. Commands: catalogue, flights, geo, cards, routes "
+        "(see comp-prep --help)."
+    )
     return 0
 
 
@@ -250,6 +262,29 @@ def run_cards_command(args: argparse.Namespace) -> int:
         geo_db=DATA_DIR / "geo" / "geo.duckdb",
         checked_path=args.checked,
         flights_db=DATA_DIR / "flights" / "flights.duckdb",
+        inbox=args.inbox,
+        terrain_dir=DATA_DIR / "terrain",
+        out=args.out,
+    )
+
+
+def run_routes_command(args: argparse.Namespace) -> int:
+    from comp_prep.routes.run import run_routes
+
+    out = args.out.resolve()
+    if not out.is_relative_to(DATA_DIR.resolve()) or out.is_relative_to(
+        (DATA_DIR / "inbox").resolve()
+    ):
+        print(
+            f"Refusing to write outside {DATA_DIR}/ or into {DATA_DIR}/inbox/ (saved pages there "
+            "are committed): the maps use other pilots' flights and stay local. Use data/routes."
+        )
+        return 2
+    return run_routes(
+        settings_path=args.settings,
+        flights_db=DATA_DIR / "flights" / "flights.duckdb",
+        catalogue_db=DATA_DIR / "catalogue" / "catalogue.duckdb",
+        geo_db=DATA_DIR / "geo" / "geo.duckdb",
         inbox=args.inbox,
         terrain_dir=DATA_DIR / "terrain",
         out=args.out,

@@ -1,0 +1,86 @@
+"""The thresholds for maps and routes, ``routes/settings.toml`` (spec 005, AC8)."""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class SettingsError(ValueError):
+    """The settings file is missing a value or has an impossible one."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    square_km: float
+    origin_lat: float
+    origin_lon: float
+    reference_lat: float
+    min_flights_shown: int
+    weak_below_flights: int
+    min_climb_gain_m: float
+    fast_divisor: int
+    airfield_radius_m: float
+    low_save_below_m: float
+    valley_floor_radius_m: float
+    low_save_away_m: float
+    low_point_before_s: float
+    engine_min_s: float
+    engine_min_gain_m: float
+    cluster_m: float
+
+
+def _num(table: dict[str, object], key: str, low: float, high: float) -> float:
+    value = table.get(key)
+    if not isinstance(value, int | float) or isinstance(value, bool):
+        raise SettingsError(f"'{key}' is missing or not a number")
+    if not low <= float(value) <= high:
+        raise SettingsError(f"'{key}' = {value} is outside {low:g}-{high:g}")
+    return float(value)
+
+
+def _int(table: dict[str, object], key: str, low: int, high: int) -> int:
+    value = _num(table, key, low, high)
+    if value != int(value):
+        raise SettingsError(f"'{key}' = {value} must be a whole number")
+    return int(value)
+
+
+def _table(data: dict[str, object], name: str) -> dict[str, object]:
+    table = data.get(name)
+    if not isinstance(table, dict):
+        raise SettingsError(f"section [{name}] is missing")
+    return table
+
+
+def read_settings(path: Path) -> Settings:
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SettingsError(f"{path} does not exist") from None
+    except UnicodeDecodeError:
+        raise SettingsError(f"{path} is not saved as UTF-8 text") from None
+    except OSError as error:
+        raise SettingsError(f"{path} cannot be read ({error})") from None
+    except tomllib.TOMLDecodeError as error:
+        raise SettingsError(f"{path} cannot be read ({error})") from None
+    grid, maps, danger = _table(data, "grid"), _table(data, "maps"), _table(data, "danger")
+    return Settings(
+        square_km=_num(grid, "square_km", 0.25, 20),
+        origin_lat=_num(grid, "origin_lat", -80, 80),
+        origin_lon=_num(grid, "origin_lon", -180, 180),
+        reference_lat=_num(grid, "reference_lat", -80, 80),
+        min_flights_shown=_int(maps, "min_flights_shown", 1, 1000),
+        weak_below_flights=_int(maps, "weak_below_flights", 1, 1000),
+        min_climb_gain_m=_num(maps, "min_climb_gain_m", 0, 3000),
+        fast_divisor=_int(maps, "fast_divisor", 1, 10),
+        airfield_radius_m=_num(danger, "airfield_radius_km", 0.5, 10) * 1000,
+        low_save_below_m=_num(danger, "low_save_below_m", 50, 1500),
+        valley_floor_radius_m=_num(danger, "valley_floor_radius_km", 0.25, 10) * 1000,
+        low_save_away_m=_num(danger, "low_save_away_km", 0, 20) * 1000,
+        low_point_before_s=_num(danger, "low_point_before_s", 0, 900),
+        engine_min_s=_num(danger, "engine_min_s", 0, 3600),
+        engine_min_gain_m=_num(danger, "engine_min_gain_m", 0, 1000),
+        cluster_m=_num(danger, "cluster_km", 0.5, 20) * 1000,
+    )

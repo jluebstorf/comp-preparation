@@ -15,6 +15,10 @@ database.
 
 Guardrail: ``tests/guardrails/test_landables_only_via_safety_function.py`` proves that no other
 code reads the waypoint tables of the geo database.
+
+``airfields_for_flight_ends`` is the one other reader: positions of airfields and gliding sites,
+only to tell where a *past* flight ended (spec 005 danger map). It returns no field data that a
+safety calculation could use (no height, no runway, no check status).
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from pathlib import Path
 import duckdb
 
 from comp_prep.geo.checked_list import UNUSABLE
-from comp_prep.geo.checks import BLOCKING, RATING_UNCONFIRMED
+from comp_prep.geo.checks import BLOCKING, IMPOSSIBLE, RATING_UNCONFIRMED
 from comp_prep.geo.ratings import COLOUR
 
 CHECKED_BY_PO = "checked by you"
@@ -58,6 +62,34 @@ class SafeLandable:
     def field_elevation_m(self) -> float:
         """Height of the field for safety calculations: the terrain model at its position."""
         return self.terrain_m
+
+
+@dataclass(frozen=True)
+class AirfieldPosition:
+    """Where an airfield or gliding site is. Never a destination for a safety height."""
+
+    name: str
+    lat_deg: float
+    lon_deg: float
+
+
+AIRFIELD_KINDS = ("airfield (paved)", "airfield (grass)", "gliding site")
+
+
+def airfields_for_flight_ends(db_path: Path) -> list[AirfieldPosition]:
+    """Airfields and gliding sites of the organisers' file (impossible positions left out), to
+    tell whether a past flight ended at an airfield (spec 005, AC3). Not for safety heights: use
+    ``landables_for_safety``."""
+    if not db_path.exists():
+        raise StaleDatabaseError(f"{db_path} does not exist; run `comp-prep geo` first")
+    with duckdb.connect(str(db_path), read_only=True) as con:
+        rows = con.execute(
+            "SELECT name, lat_deg, lon_deg FROM waypoints "
+            "WHERE source = 'organisers' AND list_contains(?, kind) "
+            "AND NOT list_contains(finding_kinds, ?) ORDER BY name, lat_deg, lon_deg",
+            [list(AIRFIELD_KINDS), IMPOSSIBLE],
+        ).fetchall()
+    return [AirfieldPosition(str(r[0]), float(r[1]), float(r[2])) for r in rows]
 
 
 def file_sha256(path: Path) -> str:
