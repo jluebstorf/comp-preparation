@@ -24,6 +24,9 @@ GEOID_HEIGHT_RIETI_M = 48.0
 # a hot Rieti afternoon - seen in the PO's real flights). So the check is done on the ground.
 GROUND_DISAGREE_M = 50.0
 GROUND_FIXES = 20
+# Note for a log that does not state its GPS datum and has no ground comparison to choose one:
+# its GPS heights may be ~48 m off, so they are not used for observed heights (ADR-0011).
+DATUM_UNKNOWN_NOTE = "GPS datum not stated by the logger; assumed geoid"
 
 
 @dataclass(frozen=True)
@@ -89,7 +92,7 @@ def _gps_above_geoid(
     ground_gps = raw[ground]
     both = np.isfinite(pressure) & np.isfinite(ground_gps)
     if not both.any():
-        return raw.copy(), "GPS datum not stated by the logger; assumed geoid"
+        return raw.copy(), DATUM_UNKNOWN_NOTE
     offset = float(np.median(ground_gps[both] - pressure[both]))
     ellipsoid = abs(offset - GEOID_HEIGHT_RIETI_M) < abs(offset)
     guessed: FloatArray = raw - (GEOID_HEIGHT_RIETI_M if ellipsoid else 0.0)
