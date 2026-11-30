@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from comp_prep.geo.geometry import bearing_deg
 from comp_prep.geo.safety import SafeLandable
 from comp_prep.routes.flight import AIRFIELD_LANDING, ENGINE_SAVE, LOW_SAVE, OUTLANDING, Event
 from comp_prep.routes.grid import Grid
@@ -46,6 +47,8 @@ DANGER_STYLE = {
     AIRFIELD_LANDING: ("ffff8000", "http://maps.google.com/mapfiles/kml/shapes/airports.png"),
     LOW_SAVE: ("ff00ffff", "http://maps.google.com/mapfiles/kml/shapes/arrow-down.png"),
 }
+SHORT_KIND = {OUTLANDING: "outl.", AIRFIELD_LANDING: "airf.", LOW_SAVE: "low"}
+ARROW_ICON = "http://maps.google.com/mapfiles/kml/shapes/arrow.png"  # points north at heading 0
 LAYER_NAMES = {
     OUTLANDING: "Danger: outlandings (field landings and engine saves)",
     AIRFIELD_LANDING: "Danger: landed at another airfield",
@@ -174,8 +177,9 @@ def _danger_folders(maps: Maps) -> list[str]:
         for c in (c for c in maps.clusters if c.kind == kind):
             engine = sum(e.kind == ENGINE_SAVE for e in c.events)
             extra = f", {engine} of them engine saves" if engine else ""
-            name = f"{len(c.events)} x {kind} ({c.days} day{'s' if c.days != 1 else ''}{extra})"
-            desc = "; ".join(f"{e.day} {e.kind}: {e.detail}" for e in c.events)
+            full = f"{len(c.events)} x {kind} ({c.days} day{'s' if c.days != 1 else ''}{extra})"
+            name = f"{len(c.events)} {SHORT_KIND[kind]}"  # short on the map, full in the popup
+            desc = full + ": " + "; ".join(f"{e.day} {e.kind}: {e.detail}" for e in c.events)
             items.append(_point(c.lat_deg, c.lon_deg, name, desc, f"{key}_big"))
         for e in (e for e in maps.single_events if danger_group(e.kind) == kind):
             style = f"{e.kind.replace(' ', '_')}_small"
@@ -351,7 +355,7 @@ def _route_folders(maps: Maps) -> str:
         desc = html.escape(" ".join(route_lines(v, maps.assumptions)))
         coords = " ".join(f"{lon:.6f},{lat:.6f},0" for lat, lon in r.path)
         height = "no field" if h.commit_m_msl is None else f"{h.commit_m_msl:.0f} m"
-        label = f"{r.name} {height}{' TRAP' if v.trap else ''}"
+        label = f"{r.name} {r.start.name}→{r.end.name} {height}{' TRAP' if v.trap else ''}"
         at = r.path[min(len(r.path) - 1, round(LABEL_AT * (len(r.path) - 1)))]
         items = [
             f"<Placemark><name>{r.name}</name><visibility>{int(busy)}</visibility>"
@@ -361,6 +365,7 @@ def _route_folders(maps: Maps) -> str:
             _point(*at, label, " ".join(route_lines(v, maps.assumptions)), f"{style}_label",
                    visible=busy),
         ]  # fmt: skip
+        items.append(_arrow(r.path, ROUTE_COLOUR if not v.trap else TRAP_COLOUR, busy))
         (main if busy else more).extend(items)
         if h.pnr_point is not None and not h.pnr_whole_way:
             text = " ".join(route_lines(v, maps.assumptions))
@@ -390,6 +395,19 @@ def _route_folders(maps: Maps) -> str:
         + _folder("Routes: points of no return", pnrs, visible=False)
         + _folder(f"Usable fields of the routes: {len(field_items)}", field_items)
     )  # fmt: skip
+
+
+def _arrow(path: Sequence[tuple[float, float]], colour: str, visible: bool) -> str:
+    """An arrow at the route's end, pointing the way it is flown (the commit height is for the
+    start)."""
+    heading = bearing_deg(*path[-2], *path[-1]) if len(path) > 1 else 0.0
+    lat, lon = path[-1]
+    return (
+        f"<Placemark><visibility>{int(visible)}</visibility><Style><IconStyle><color>{colour}"
+        f"</color><scale>0.8</scale><heading>{heading:.0f}</heading><Icon><href>{ARROW_ICON}"
+        "</href></Icon></IconStyle></Style>"
+        f"<Point><coordinates>{lon:.6f},{lat:.6f},0</coordinates></Point></Placemark>"
+    )
 
 
 def write_routes_csv(maps: Maps, path: Path) -> None:

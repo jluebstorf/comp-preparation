@@ -11,6 +11,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import math
+import re
 from datetime import date
 from pathlib import Path
 
@@ -379,7 +380,10 @@ def test_route_appears_in_kml_and_csv_with_commit_height_return_point_and_fields
     kml = (tmp_path / "r.kml").read_text(encoding="utf-8")
     assert used_styles_are_defined(kml) == set()  # else Google Earth shows plain yellow pins
     height = f"{view.heights.commit_m_msl:.0f} m"
-    assert f"<name>R1 {height}</name>" in kml and "R1 no return" in kml
+    assert f"<name>R1 T1→T2 {height}</name>" in kml and "R1 no return" in kml
+    # The arrow at the end points roughly east (the last leg bends 1 km back south), the way flown.
+    (heading,) = re.findall(r"<heading>(\d+)</heading>", kml)
+    assert 85 <= int(heading) <= 100
     assert "<name>TARGET</name>" in kml and "#field_green" in kml
     text = " ".join(route_lines(view, maps.assumptions))
     assert "T1 -> T2" in text and "5 flights on 3 days (3 fast)" in text

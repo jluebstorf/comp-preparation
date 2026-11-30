@@ -262,7 +262,8 @@ for sharing.
 **Routes** (layer "Routes", cyan; orange = trap warning): glides between two climb areas (8 km)
 that at least 5 pilots flew on at least 3 different days. Routes flown by 10 or more pilots are
 shown at first; the others are in the layer "more routes" (off). The label (a quarter of the way
-along the route) gives the route number and the commit height **at its start**. Points of no
+along the route) gives the route number, start and end area (e.g. "R17 T1→T5") and the commit
+height **at its start**; an arrow at the end shows the way it is flown. Points of no
 return are a layer of their own (off). Click a route or its label for:
 - **commit height** at its start (GPS): calculated like the cards (LS3 polar 20 % worse,
   headwind, 300 m above the field, 150 m above the terrain, 30 m GPS margin, no lift) along the
