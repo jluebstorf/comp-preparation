@@ -786,6 +786,8 @@ def test_same_name_far_apart_is_not_the_same_place(tmp_path: Path, inbox: Path) 
 def test_same_name_and_code_twice_is_never_used(tmp_path: Path, inbox: Path) -> None:
     _write_cup(inbox, FIELD, FIELD.replace("700.0m", "705.0m"))
     assert _check_and_run(tmp_path, inbox, "FIELD") == []
+    page = (tmp_path / "data/geo/suspicious-fields.csv").read_text("utf-8-sig")
+    assert "cannot tell the entries apart" in page
 
 
 # --- PO report 2026-11-30: "set to yes in Numbers, ran again, back to no" ------------------
@@ -818,3 +820,45 @@ def test_checked_entry_with_one_agreeing_and_one_disagreeing_twin_is_not_used(
     third = '"FIELD 3",F3,,4229.950N,01230.000E,740.0m,3,90,300.0m,,'  # 93 m south, +40 m
     _write_cup(inbox, FIELD, TWIN, third)
     assert _check_and_run(tmp_path, inbox, "FIELD") == []
+
+
+def test_twin_without_elevation_is_never_the_same_place(tmp_path: Path, inbox: Path) -> None:
+    _write_cup(inbox, FIELD, TWIN.replace("710.0m", ""))
+    assert _check_and_run(tmp_path, inbox, "FIELD") == []
+
+
+def test_checked_entry_without_elevation_is_never_the_same_place(
+    tmp_path: Path, inbox: Path
+) -> None:
+    _write_cup(inbox, FIELD.replace("700.0m", ""), TWIN)
+    assert _check_and_run(tmp_path, inbox, "FIELD") == []
+
+
+@pytest.mark.parametrize(("twin_elevation", "used"), [("720.0m", ["FIELD"]), ("721.0m", [])])
+def test_twins_agree_up_to_20_m_of_elevation(
+    tmp_path: Path, inbox: Path, twin_elevation: str, used: list[str]
+) -> None:
+    _write_cup(inbox, FIELD, TWIN.replace("710.0m", twin_elevation))
+    assert _check_and_run(tmp_path, inbox, "FIELD") == used
+
+
+def test_names_differing_only_in_case_cannot_be_told_apart(tmp_path: Path, inbox: Path) -> None:
+    _write_cup(inbox, FIELD, FIELD.replace('"FIELD",FIELD', '"Field",field'))
+    assert _check_and_run(tmp_path, inbox, "FIELD") == []
+    page = (tmp_path / "data/geo/suspicious-fields.csv").read_text("utf-8-sig")
+    assert "cannot tell the entries apart" in page
+
+
+_HUGE = "x" * 200_000  # larger than the csv module's field limit: a csv.Error
+
+
+def test_broken_csv_in_the_checked_list_names_the_line() -> None:
+    with pytest.raises(CheckedListError, match="line 2"):
+        parse_checked_list(
+            f'name,code,latitude,longitude,elevation_m,checked\n"{_HUGE}",A,1,1,1,no\n'
+        )
+
+
+def test_broken_csv_in_the_waypoint_file_names_the_line() -> None:
+    with pytest.raises(CupError, match="line 2"):
+        parse_cup(cup(f'"{_HUGE}",A,,4230.000N,01230.000E,1m,3,,,,'))

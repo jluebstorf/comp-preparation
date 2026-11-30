@@ -162,6 +162,9 @@ def resolve_duplicates(
         wp = points[i].waypoint
         return (wp.name, wp.code)
 
+    def same_key(i: int, j: int) -> bool:  # ignoring case: "FIELD" and "Field" cannot be told apart
+        return tuple(x.strip().lower() for x in key(i)) == tuple(x.strip().lower() for x in key(j))
+
     resolved = []
     for i, point in enumerate(points):
         twins = [f.twin for f in point.findings if f.kind == DUPLICATE and f.twin is not None]
@@ -169,7 +172,7 @@ def resolve_duplicates(
             resolved.append(point)
             continue
         twin_names = ", ".join(f"'{points[j].waypoint.name}'" for j in twins)
-        if any(key(j) == key(i) for j in twins):
+        if any(same_key(i, j) for j in twins):
             note = "same name and code twice: cannot tell the entries apart"
         elif any(key(j) in checked_yes for j in twins):
             note = f"you checked both this entry and {twin_names}: set one back to no"
