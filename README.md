@@ -243,10 +243,11 @@ then `uv run comp-prep routes`. Open `data/routes/routes.kml` in Google Earth; t
 switched on and off:
 
 - **Traffic**: 1 km squares the 15 m pilots glided through after their start (how many flights,
-  how many of them fast: fastest third of the day). Squares with fewer than 3 flights are hidden.
-- **Thermals**: where climbs of 200 m or more started, coloured by median climb rate, with median
-  top (GPS) and usual time; "weak" = fewer than 3 flights. Climbs before the start are a separate
-  layer (off by default).
+  how many of them fast: fastest third of the day). The map shows squares with 30 or more flights
+  (yellow -> red); `traffic.csv` lists all from 3.
+- **Thermals** (off by default, switch them on): dots where climbs of 200 m or more started,
+  light blue (weak) -> purple (strong climb), with median top (GPS) and usual time; dots from
+  5 flights, fewer in their own layer. Climbs before the start are a separate layer.
 - **Danger**: outlandings (field landings and engine saves), landings at another airfield, and
   low saves (below 300 m above the valley floor, away from airfields). Big markers are clusters
   within 3 km.

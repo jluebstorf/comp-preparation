@@ -9,7 +9,9 @@ origin_lon = 11.0
 reference_lat = 42.5            # latitude where a square is exactly square_km wide
 
 [maps]
-min_flights_shown = 3           # traffic squares with fewer flights are not shown (AC1)
+min_flights_shown = 3           # traffic squares with fewer flights are not listed (AC1)
+traffic_map_min_flights = 30    # on the Google Earth map only squares with this many (PO)
+thermal_map_min_flights = 5     # thermal dots from this many flights; fewer: own layer (PO)
 weak_below_flights = 3          # thermal squares with fewer flights are "weak" (AC2)
 min_climb_gain_m = 200          # only climbs gaining at least this count (PO, 2026-11-30)
 fast_divisor = 3                # "fast" = fastest third of a class's finishers that day (PO)

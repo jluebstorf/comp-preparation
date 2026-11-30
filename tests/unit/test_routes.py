@@ -25,6 +25,8 @@ from comp_prep.routes.flight import (
 from comp_prep.routes.grid import Grid
 from comp_prep.routes.inputs import ClimbRow, fast_flights, local_text_to_utc_s
 from comp_prep.routes.maps import (
+    ThermalSquare,
+    TrafficSquare,
     clusters,
     drop_home_landings,
     home_airfields,
@@ -33,7 +35,7 @@ from comp_prep.routes.maps import (
     thermal_squares,
     traffic_squares,
 )
-from comp_prep.routes.output import Maps, write_csvs
+from comp_prep.routes.output import Maps, write_csvs, write_kml
 from comp_prep.routes.settings import Settings, SettingsError, read_settings
 from comp_prep.routes.terrain_floor import FloatArray, valley_floor_m
 
@@ -76,6 +78,7 @@ class Flat:
 def test_settings_file_in_the_repository_has_the_po_thresholds() -> None:
     s = _settings()
     assert s.square_km == 1.0 and s.min_flights_shown == 3 and s.min_climb_gain_m == 200
+    assert s.traffic_map_min_flights == 30 and s.thermal_map_min_flights == 5
     assert s.airfield_radius_m == 2500 and s.low_save_below_m == 300
     assert s.valley_floor_radius_m == 2000 and s.engine_min_s == 60
     assert s.engine_min_gain_m == 50 and s.cluster_m == 3000 and s.fast_divisor == 3
@@ -275,3 +278,26 @@ def test_danger_csv_keeps_each_events_own_kind_inside_a_cluster(tmp_path: Path) 
     write_csvs(maps, Grid.from_settings(_settings()), tmp_path)
     text = (tmp_path / "danger.csv").read_text(encoding="utf-8")
     assert "\nengine save,C1,2," in text and "\noutlanding,C1,2," in text
+
+
+def test_map_draws_only_busy_traffic_squares_and_thermal_dots_hidden_by_strength(
+    tmp_path: Path,
+) -> None:
+    grid = Grid.from_settings(_settings())
+    busy, quiet = TrafficSquare((1, 1), 40, 5), TrafficSquare((2, 2), 12, 1)
+    strong = ThermalSquare((3, 3), 9, 6, 2.6, 2500.0, 15.0, False)
+    few = ThermalSquare((4, 4), 4, 4, 0.8, 1800.0, 14.0, False)
+    maps = Maps(traffic=[busy, quiet], thermals=[strong, few], thermals_before_start=[],
+                clusters=[], single_events=[])  # fmt: skip
+
+    write_kml(maps, grid, tmp_path / "m.kml", traffic_min=30, thermal_min=5)
+    write_csvs(maps, grid, tmp_path)
+
+    kml = (tmp_path / "m.kml").read_text(encoding="utf-8")
+    assert "<name>40 flights</name>" in kml and "<name>12 flights</name>" not in kml
+    assert ",12,1\n" in (tmp_path / "traffic.csv").read_text(encoding="utf-8")  # still listed
+    strong_part = kml[kml.index("Thermals: 5 or more") : kml.index("Thermals: fewer than 5")]
+    assert "2.6 m/s" in strong_part and "0.8 m/s" not in strong_part
+    assert "<Point>" in strong_part and "<Polygon>" not in strong_part  # dots, not squares
+    assert "<visibility>1</visibility>" not in strong_part  # off until switched on
+    assert "ff800080" in kml  # strong climbs purple, never a traffic colour

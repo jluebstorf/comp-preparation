@@ -17,13 +17,14 @@ from comp_prep.routes.grid import Grid
 from comp_prep.routes.maps import Cluster, ThermalSquare, TrafficSquare, danger_group
 
 # KML colours are aabbggrr.
-TRAFFIC_BINS = [(100, "c00000ff", "100 or more"), (50, "c00060ff", "50-99"),
-                (20, "a000a0ff", "20-49"), (10, "8000e0ff", "10-19"),
-                (0, "6000ffff", "fewer than 10")]  # fmt: skip
-THERMAL_BINS = [(2.5, "b00000ff", "2.5 m/s or more"), (2.0, "b00080ff", "2.0-2.5 m/s"),
-                (1.5, "b000d0ff", "1.5-2.0 m/s"), (1.0, "b000ff80", "1.0-1.5 m/s"),
-                (-99.0, "b0ff8000", "below 1.0 m/s")]  # fmt: skip
-WEAK_ALPHA = "50"
+# Traffic: see-through yellow -> red bands (PO, 2026-11-30: the corridors must stand out).
+TRAFFIC_BINS = [(200, "900000ff", "200 or more"), (100, "800045ff", "100-199"),
+                (50, "7000a5ff", "50-99"), (0, "6000d7ff", "fewer than 50")]  # fmt: skip
+# Thermals: dots, light blue (weak climb) -> purple (strong), never the traffic colours.
+THERMAL_BINS = [(2.5, "ff800080", "2.5 m/s or more"), (2.0, "ffd30094", "2.0-2.5 m/s"),
+                (1.5, "ffe22b8a", "1.5-2.0 m/s"), (1.0, "ffe16941", "1.0-1.5 m/s"),
+                (-99.0, "ffface87", "below 1.0 m/s")]  # fmt: skip
+DOT_ICON = "http://maps.google.com/mapfiles/kml/shapes/shaded_dot.png"
 DANGER_STYLE = {
     OUTLANDING: ("ff0000ff", "http://maps.google.com/mapfiles/kml/shapes/caution.png"),
     ENGINE_SAVE: ("ff00a5ff", "http://maps.google.com/mapfiles/kml/shapes/caution.png"),
@@ -64,9 +65,11 @@ def _polygon(grid: Grid, square_cell: tuple[int, int], name: str, desc: str, sty
     )
 
 
-def _point(lat: float, lon: float, name: str, desc: str, style: str) -> str:
+def _point(
+    lat: float, lon: float, name: str, desc: str, style: str, *, visible: bool = True
+) -> str:
     return (
-        f"<Placemark><name>{html.escape(name)}</name>"
+        f"<Placemark><name>{html.escape(name)}</name><visibility>{int(visible)}</visibility>"
         f"<description>{html.escape(desc)}</description><styleUrl>#{style}</styleUrl>"
         f"<Point><coordinates>{lon:.6f},{lat:.6f},0</coordinates></Point></Placemark>"
     )
@@ -83,10 +86,9 @@ def _styles() -> str:
         out.append(f'<Style id="traffic{i}"><LineStyle><width>0</width></LineStyle>'
                    f"<PolyStyle><color>{colour}</color></PolyStyle></Style>")  # fmt: skip
     for i, (_, colour, _) in enumerate(THERMAL_BINS):
-        for weak, alpha in ((False, colour[:2]), (True, WEAK_ALPHA)):
-            out.append(f'<Style id="thermal{i}{"w" if weak else ""}"><LineStyle><width>0</width>'
-                       f"</LineStyle><PolyStyle><color>{alpha}{colour[2:]}</color></PolyStyle>"
-                       "</Style>")  # fmt: skip
+        out.append(f'<Style id="thermal{i}"><IconStyle><color>{colour}</color><scale>0.9</scale>'
+                   f"<Icon><href>{DOT_ICON}</href></Icon></IconStyle>"
+                   "<LabelStyle><scale>0</scale></LabelStyle></Style>")  # fmt: skip
     for kind, (colour, icon) in DANGER_STYLE.items():
         key = kind.replace(" ", "_")
         for size, scale in (("big", 1.5), ("small", 0.8)):
@@ -102,15 +104,16 @@ def _bin(value: float, bins: Sequence[tuple[float, str, str]]) -> int:
 
 
 def _thermal_items(grid: Grid, squares: list[ThermalSquare]) -> list[str]:
+    """One dot per square, at its centre; hidden until the layer is switched on."""
     items = []
     for s in squares:
-        style = f"thermal{_bin(s.median_climb_mps, THERMAL_BINS)}{'w' if s.weak else ''}"
+        style = f"thermal{_bin(s.median_climb_mps, THERMAL_BINS)}"
         top = "unknown" if s.median_top_m_msl is None else f"{s.median_top_m_msl:.0f} m"
         name = f"{s.median_climb_mps:.1f} m/s{' (weak)' if s.weak else ''}"
         desc = (f"{s.climbs} climbs by {s.flights} flights; median climb {s.median_climb_mps:.1f} "
                 f"m/s; median top {top} (GPS); usual time {_hours(s.median_local_h)}"
                 + ("; weak: fewer flights than the minimum" if s.weak else ""))  # fmt: skip
-        items.append(_polygon(grid, s.cell, name, desc, style))
+        items.append(_point(*grid.centre(s.cell), name, desc, style, visible=False))
     return items
 
 
@@ -132,17 +135,24 @@ def _danger_folders(maps: Maps) -> list[str]:
     return folders
 
 
-def write_kml(maps: Maps, grid: Grid, path: Path) -> None:
+def write_kml(maps: Maps, grid: Grid, path: Path, *, traffic_min: int, thermal_min: int) -> None:
+    """``traffic_min`` / ``thermal_min``: fewest flights for a square to be drawn on the map (the
+    CSV tables list every square from ``min_flights_shown``)."""
     traffic = [
         _polygon(grid, s.cell, f"{s.flights} flights", f"{s.flights} flights glided through this "
                  f"square, {s.fast_flights} of them fast (fastest third of the day)",
                  f"traffic{_bin(s.flights, TRAFFIC_BINS)}")
-        for s in maps.traffic
+        for s in maps.traffic if s.flights >= traffic_min
     ]  # fmt: skip
+    strong = [t for t in maps.thermals if t.flights >= thermal_min]
+    few = [t for t in maps.thermals if t.flights < thermal_min]
     body = (
-        _folder("Traffic: 15 m flights gliding (after the start)", traffic)
-        + _folder("Thermals (climbs of 200 m or more, after the start)",
-                  _thermal_items(grid, maps.thermals))
+        _folder(f"Traffic: squares with {traffic_min} or more 15 m flights gliding (after the "
+                "start)", traffic)
+        + _folder(f"Thermals: {thermal_min} or more flights (climbs of 200 m or more, after the "
+                  "start)", _thermal_items(grid, strong), visible=False)
+        + _folder(f"Thermals: fewer than {thermal_min} flights", _thermal_items(grid, few),
+                  visible=False)
         + _folder("Thermals before the start", _thermal_items(grid, maps.thermals_before_start),
                   visible=False)
         + "".join(_danger_folders(maps))
