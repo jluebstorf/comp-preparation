@@ -810,3 +810,11 @@ def test_run_says_which_checked_list_it_read_and_warns_about_lost_checks(
 
     out = capsys.readouterr().out
     assert "WARNING: 1 field(s) you marked yes" in out and "HOME" in out
+
+
+def test_checked_entry_with_one_agreeing_and_one_disagreeing_twin_is_not_used(
+    tmp_path: Path, inbox: Path
+) -> None:
+    third = '"FIELD 3",F3,,4229.950N,01230.000E,740.0m,3,90,300.0m,,'  # 93 m south, +40 m
+    _write_cup(inbox, FIELD, TWIN, third)
+    assert _check_and_run(tmp_path, inbox, "FIELD") == []
