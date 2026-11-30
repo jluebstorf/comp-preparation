@@ -33,7 +33,7 @@ from comp_prep.routes.flight import (
 )
 from comp_prep.routes.grid import Grid
 from comp_prep.routes.inputs import ClimbRow, EngineRow, FlightInput, read_flights
-from comp_prep.routes.output import used_styles_are_defined
+from comp_prep.routes.output import unknown_icons, used_styles_are_defined
 from comp_prep.routes.run import run_routes
 from comp_prep.routes.settings import Settings, read_settings
 
@@ -559,4 +559,4 @@ def test_routes_command_finds_a_route_with_a_commit_height(
     # arrival term decides, so the commit height is at least field + 300 m arrival + 30 m GPS.
     assert int(row["commit_m_msl_gps"]) > 730 and row["limited_by"] == "arrival"
     kml = (tmp_path / "routes" / "routes.kml").read_text(encoding="utf-8")
-    assert "R1" in kml and used_styles_are_defined(kml) == set()
+    assert "R1" in kml and used_styles_are_defined(kml) == set() and unknown_icons(kml) == set()
