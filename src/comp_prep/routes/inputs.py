@@ -48,6 +48,7 @@ class FlightInput:
     day: date
     qnh_hpa: float | None
     release_utc_s: float | None
+    altitude_checked: bool = True  # reliable and altitude not uncertain (comp-prep flights)
     finished: bool = False
     fast: bool = False
     start_utc_s: float | None = None  # the pilot's start (task start), None if unknown
@@ -94,7 +95,8 @@ def read_flights(flights_db: Path, catalogue_db: Path, fast_divisor: int) -> lis
     with duckdb.connect(str(flights_db), read_only=True) as con:
         con.execute(f"ATTACH '{_quoted(catalogue_db)}' AS cat (READ_ONLY)")
         rows = con.execute(
-            "SELECT flight_id, file, day, qnh_hpa, release_local_h FROM flights "
+            "SELECT flight_id, file, day, qnh_hpa, release_local_h, reliable, altitude_uncertain "
+            "FROM flights "
             "WHERE wingspan_m = ? ORDER BY flight_id",
             [WINGSPAN_M],
         ).fetchall()
@@ -107,6 +109,7 @@ def read_flights(flights_db: Path, catalogue_db: Path, fast_divisor: int) -> lis
                 release_utc_s=None
                 if _num(r[4]) is None
                 else (float(r[4]) - LOCAL_UTC_OFFSET_H) * 3600,
+                altitude_checked=bool(r[5]) and not bool(r[6]),
             )
             for r in rows
         }

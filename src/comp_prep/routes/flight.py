@@ -15,21 +15,24 @@
   height from ``low_point_before_s`` before the climb start to its first minute. Whether it is a
   low save (valley floor, distance to airfields) is decided in ``maps``.
 
-All heights are GPS heights above sea level (ADR-0011).
+All heights are GPS heights above sea level (ADR-0011). A log whose altitude is not checked
+(not reliable, altitude uncertain) or whose GPS datum is unknown gives no heights at all
+(ADR-0011 condition 1, as in ``cards.observed``): no low points, climb tops "unknown"; its
+positions still count for traffic, thermals and events.
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 
 import numpy as np
 
-from comp_prep.flights.altitude import altitude_msl
+from comp_prep.flights.altitude import DATUM_UNKNOWN_NOTE, altitude_msl
 from comp_prep.flights.igc import Track
 from comp_prep.flights.phases import flight_window
-from comp_prep.geo.geometry import distance_m
+from comp_prep.geo.geometry import bearing_deg, distance_m
 from comp_prep.geo.safety import AirfieldPosition
 from comp_prep.routes.grid import Cell, Grid
 from comp_prep.routes.inputs import ClimbRow, FlightInput
@@ -50,7 +53,7 @@ class Event:
     day: date
     lat_deg: float
     lon_deg: float
-    detail: str  # plain words, e.g. "last climb ended at 1650 m, 6 km NE"
+    detail: str  # plain words, e.g. "last climb ended at 1650 m, 6 km NE of the landing"
     height_m: float | None = None  # low save: height above the valley floor
     place: str | None = None  # landed at an airfield: its name
 
@@ -63,6 +66,7 @@ class LowPoint:
     gps_m_msl: float
     climb_gain_m: float
     climb_minutes: float
+    utc_s: float = math.nan  # time of the low point
 
 
 @dataclass
@@ -72,6 +76,8 @@ class FlightResult:
     low_points: list[LowPoint] = field(default_factory=list)
     climbs_after_release: list[ClimbRow] = field(default_factory=list)
     takeoff_airfield: str | None = None  # within the airfield radius of the takeoff
+    heights_used: bool = True  # False: altitude not checked or GPS datum unknown (ADR-0011)
+    low_points_without_gps: int = 0  # climbs whose low point has no GPS height (not judged)
 
 
 class NoFlightInLogError(ValueError):
@@ -110,21 +116,32 @@ def analyse_flight(
         if airfield is not None and distance <= settings.airfield_radius_m:
             result.takeoff_airfield = airfield.name
     result.traffic = _traffic(flight, track, grid, max(release_s, takeoff_s), landing_s)
+    altitude = altitude_msl(track, flight.qnh_hpa, takeoff)
+    result.heights_used = flight.altitude_checked and DATUM_UNKNOWN_NOTE not in altitude.notes
+    climbs = flight.climbs
+    if not result.heights_used:
+        climbs = [replace(c, top_gps_m=math.nan) for c in climbs]
     if not flight.finished:
-        event = _flight_end(flight, track, takeoff, landing, airfields, settings)
+        event = _flight_end(flight, climbs, track, takeoff, landing, airfields, settings)
         if event is not None:
             result.events.append(event)
     begin_s = flight.start_utc_s if flight.start_utc_s is not None else release_s
     result.events.extend(_engine_saves(flight, track, begin_s, landing_s, settings))
-    gps = altitude_msl(track, flight.qnh_hpa, takeoff).alt_gps_m_msl
-    for climb in flight.climbs:
+    seen: set[float] = set()
+    for climb in climbs:
         if climb.start_utc_s < release_s or climb.start_utc_s > landing_s:
             continue
         if climb.gain_m < settings.min_climb_gain_m:
             continue
         result.climbs_after_release.append(climb)
-        low = _low_point(flight.day, track, gps, climb, settings.low_point_before_s)
-        if low is not None:
+        if not result.heights_used:
+            continue
+        low = _low_point(flight.day, track, altitude.alt_gps_m_msl, climb,
+                         settings.low_point_before_s)  # fmt: skip
+        if low is None:
+            result.low_points_without_gps += 1
+        elif low.utc_s not in seen:  # two climbs close together share one low point
+            seen.add(low.utc_s)
             result.low_points.append(low)
     return result
 
@@ -143,6 +160,7 @@ def _traffic(
 
 def _flight_end(
     flight: FlightInput,
+    climbs: list[ClimbRow],
     track: Track,
     takeoff: int,
     landing: int,
@@ -162,12 +180,12 @@ def _flight_end(
             return None  # came home
         return Event(AIRFIELD_LANDING, flight.day, lat, lon, f"landed at {airfield.name}",
                      place=airfield.name)  # fmt: skip
-    return Event(OUTLANDING, flight.day, lat, lon, _last_climb(flight, track, landing, settings))
+    return Event(OUTLANDING, flight.day, lat, lon, _last_climb(climbs, track, landing, settings))
 
 
-def _last_climb(flight: FlightInput, track: Track, landing: int, settings: Settings) -> str:
+def _last_climb(climbs: list[ClimbRow], track: Track, landing: int, settings: Settings) -> str:
     landing_s = float(track.t_s[landing])
-    before = [c for c in flight.climbs
+    before = [c for c in climbs
               if c.end_utc_s <= landing_s and c.gain_m >= settings.min_climb_gain_m]  # fmt: skip
     if not before:
         return "no climb before the landing"
@@ -175,7 +193,15 @@ def _last_climb(flight: FlightInput, track: Track, landing: int, settings: Setti
     lat, lon = float(track.lat_deg[landing]), float(track.lon_deg[landing])
     km = distance_m(lat, lon, last.lat_deg, last.lon_deg) / 1000
     top = "unknown height" if math.isnan(last.top_gps_m) else f"{last.top_gps_m:.0f} m"
-    return f"last climb ended at {top}, {km:.0f} km from the landing"
+    if km < 1:
+        return f"last climb ended at {top}, near the landing"
+    where = _compass(bearing_deg(lat, lon, last.lat_deg, last.lon_deg))
+    return f"last climb ended at {top}, {km:.0f} km {where} of the landing"
+
+
+def _compass(bearing: float) -> str:
+    points = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+    return points[round(bearing % 360 / 45) % 8]
 
 
 def _engine_saves(
@@ -197,7 +223,9 @@ def _engine_saves(
         i = int(np.argmin(np.abs(track.t_s - run.start_utc_s)))
         lat, lon = float(track.lat_deg[i]), float(track.lon_deg[i])
         if not (math.isfinite(lat) and math.isfinite(lon)):
-            continue
+            # read_track keeps only fixes with a position, so this means a bug: never drop a
+            # danger event silently (the flight is counted as "could not be analysed").
+            raise ValueError("engine save without a position")
         minutes = (run.end_utc_s - run.start_utc_s) / 60
         events.append(
             Event(
@@ -222,4 +250,5 @@ def _low_point(
         return None
     i = int(idx[np.argmin(gps[idx])])
     return LowPoint(day, float(track.lat_deg[i]), float(track.lon_deg[i]), float(gps[i]),
-                    climb.gain_m, (climb.end_utc_s - climb.start_utc_s) / 60)  # fmt: skip
+                    climb.gain_m, (climb.end_utc_s - climb.start_utc_s) / 60,
+                    float(t[i]))  # fmt: skip

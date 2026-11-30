@@ -11,7 +11,15 @@ import numpy as np
 
 from comp_prep.geo.geometry import distance_m
 from comp_prep.geo.safety import AirfieldPosition
-from comp_prep.routes.flight import AIRFIELD_LANDING, LOW_SAVE, Event, LowPoint, nearest_airfield
+from comp_prep.routes.flight import (
+    AIRFIELD_LANDING,
+    ENGINE_SAVE,
+    LOW_SAVE,
+    OUTLANDING,
+    Event,
+    LowPoint,
+    nearest_airfield,
+)
 from comp_prep.routes.grid import Cell, Grid
 from comp_prep.routes.inputs import ClimbRow
 from comp_prep.routes.settings import Settings
@@ -134,9 +142,15 @@ def low_saves(
     return LowSaves(events, int(np.isnan(floor).sum()), faulty)
 
 
+def danger_group(kind: str) -> str:
+    """Engine saves count as outlandings (PO, 2026-11-30): they cluster together."""
+    return OUTLANDING if kind == ENGINE_SAVE else kind
+
+
 def clusters(events: list[Event], within_m: float) -> tuple[list[Cluster], list[Event]]:
-    """Events of the same kind chained within ``within_m`` form a cluster (two or more events);
-    the rest are single events. Clusters: most events first."""
+    """Events of the same group (``danger_group``) chained within ``within_m`` form a cluster
+    (two or more events); the rest are single events. Clusters: most events first. A chain can
+    be wider than ``within_m`` (single linkage); its position is the mean of its events."""
     parent = list(range(len(events)))
 
     def root(i: int) -> int:
@@ -149,7 +163,7 @@ def clusters(events: list[Event], within_m: float) -> tuple[list[Cluster], list[
         for j in range(i + 1, len(events)):
             b = events[j]
             if (
-                a.kind == b.kind
+                danger_group(a.kind) == danger_group(b.kind)
                 and distance_m(a.lat_deg, a.lon_deg, b.lat_deg, b.lon_deg) <= within_m
             ):
                 parent[root(i)] = root(j)
@@ -164,7 +178,7 @@ def clusters(events: list[Event], within_m: float) -> tuple[list[Cluster], list[
         members.sort(key=lambda e: (e.day, e.lat_deg, e.lon_deg))
         found.append(
             Cluster(
-                kind=members[0].kind,
+                kind=danger_group(members[0].kind),
                 lat_deg=statistics.fmean(e.lat_deg for e in members),
                 lon_deg=statistics.fmean(e.lon_deg for e in members),
                 events=tuple(members),

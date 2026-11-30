@@ -42,6 +42,7 @@ UNREADABLE_LOG = "unreadable log"
 NO_FLIGHT = "no takeoff and landing in the log"
 COULD_NOT_ANALYSE = "could not be analysed"
 TERRAIN_MARGIN_DEG = 0.1
+MAX_LEFT_OUT_SHARE = 0.20  # more flights unusable than this: stop, keep the old maps
 HOME_MIN_SHARE = 0.10  # an airfield 10 % of the flights took off from is a home airfield
 
 
@@ -109,6 +110,8 @@ def run_routes(
     low_points: list[LowPoint] = []
     takeoffs: list[str | None] = []
     skipped: Counter[str] = Counter()
+    first_error = ""
+    no_heights = no_gps_low = 0
     for flight in flights:
         problem, track = open_log(inbox, flight.file)
         if track is None:
@@ -120,8 +123,10 @@ def run_routes(
             skipped[NO_FLIGHT] += 1
             continue
         except (ValueError, ArithmeticError, IndexError) as error:
-            # One odd log must not stop the maps; the type is kept so a bug shows up.
+            # One odd log must not stop the maps; the type is kept so a bug shows up, and too
+            # many of them stop the run below (old maps kept).
             skipped[f"{COULD_NOT_ANALYSE} ({type(error).__name__})"] += 1
+            first_error = first_error or f"{type(error).__name__}: {error}"
             continue
         traffic[flight.flight_id] = result.traffic
         climbs.extend(
@@ -130,6 +135,20 @@ def run_routes(
         events.extend(result.events)
         takeoffs.append(result.takeoff_airfield)
         low_points.extend(result.low_points)
+        no_heights += not result.heights_used
+        no_gps_low += result.low_points_without_gps
+
+    left_out = sum(skipped.values())
+    if not traffic or left_out > MAX_LEFT_OUT_SHARE * len(flights):
+        print(
+            f"Cannot make the maps: {left_out} of {len(flights)} 15 m flights could not be "
+            "used, so the danger map would be incomplete. Old maps were left unchanged."
+        )
+        for reason, count in sorted(skipped.items()):
+            print(f"    - {count}: {reason}")
+        if first_error:
+            print(f"    First error: {first_error} (please report this message)")
+        return 1
 
     home = home_airfields(takeoffs, HOME_MIN_SHARE)
     events = drop_home_landings(events, home)
@@ -137,60 +156,69 @@ def run_routes(
     lows = low_saves(low_points, terrain, airfields, settings)
     found, single = clusters(events + lows.events, settings.cluster_m)
     fast = {f.flight_id for f in flights if f.fast}
+    kinds = Counter(e.kind for e in events + lows.events)
+    n_glides = sum(len(f.glides) for f in flights if f.flight_id in traffic)
+    lines = [
+        f"Flights: {len(flights)} 15 m flights, {len(traffic)} analysed "
+        f"({sum(f.fast for f in flights)} fast, {sum(f.finished for f in flights)} finished)",
+        *(f"  - {count} left out: {reason}" for reason, count in sorted(skipped.items())),
+        f"Climbs of {settings.min_climb_gain_m:.0f} m or more: {len(on_task)} after the start, "
+        f"{len(before)} before the start; glides: {n_glides}",
+        f"Outlandings: {kinds[OUTLANDING]} in a field, {kinds[ENGINE_SAVE]} engine save(s); "
+        f"{kinds[AIRFIELD_LANDING]} landed at another airfield; low saves: {kinds[LOW_SAVE]}",
+    ]
+    if no_heights:
+        lines.append(
+            f"  - {no_heights} flight(s) without trusted heights (altitude not checked "
+            "or GPS datum unknown): their low points are not judged, tops unknown"
+        )
+    if no_gps_low:
+        lines.append(f"  - {no_gps_low} low point(s) not judged: no GPS height in the log there")
+    if lows.faulty_gps:
+        lines.append(f"  - {lows.faulty_gps} low point(s) not judged: GPS height far below the "
+                     "ground (faulty log)")  # fmt: skip
+    if lows.terrain_unknown:
+        lines.append(f"  - {lows.terrain_unknown} low point(s) not judged: terrain unknown "
+                     "(run comp-prep geo to download the missing tiles)")  # fmt: skip
+    if load is not None and load.failed:
+        lines.append(f"  - {len(load.failed)} terrain tile(s) missing: run comp-prep geo")
+    lines.append(f"Danger clusters (within {settings.cluster_m / 1000:g} km): {len(found)}; "
+                 f"single events: {len(single)}")  # fmt: skip
     maps = Maps(
         traffic=traffic_squares(traffic, fast, settings.min_flights_shown),
         thermals=thermal_squares(on_task, grid, settings.weak_below_flights),
         thermals_before_start=thermal_squares(before, grid, settings.weak_below_flights),
         clusters=found,
         single_events=single,
+        notes=lines,
     )
+    lines.append(f"Squares shown: traffic {len(maps.traffic)}, thermals {len(maps.thermals)} "
+                 f"(+{len(maps.thermals_before_start)} before the start)")  # fmt: skip
     try:
         out.mkdir(parents=True, exist_ok=True)
         write_kml(maps, grid, out / "routes.kml")
         write_csvs(maps, grid, out)
+        (out / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as error:
-        print(f"Could not write the maps to {out} ({error}).")
+        print(f"Could not write the maps to {out} ({error}); the files there may be mixed old "
+              "and new: run the command again.")  # fmt: skip
         return 1
 
-    kinds = Counter(e.kind for e in events + lows.events)
-    n_glides = sum(len(f.glides) for f in flights if f.flight_id in traffic)
     print("Maps from the 15 m flights (heights: GPS above sea level)")
-    print(
-        f"  Flights: {len(flights)} 15 m flights, {len(traffic)} analysed "
-        f"({sum(f.fast for f in flights)} fast, {sum(f.finished for f in flights)} finished)"
-    )
-    for reason, count in sorted(skipped.items()):
-        print(f"    - {count} left out: {reason}")
-    print(f"  Climbs of {settings.min_climb_gain_m:.0f} m or more: {len(on_task)} after the start, "
-          f"{len(before)} before the start; glides: {n_glides}")  # fmt: skip
-    print(
-        f"  Outlandings: {kinds[OUTLANDING]} in a field, {kinds[ENGINE_SAVE]} engine save(s); "
-        f"{kinds[AIRFIELD_LANDING]} landed at another airfield; low saves: {kinds[LOW_SAVE]}"
-    )
-    if lows.faulty_gps:
-        print(
-            f"    - {lows.faulty_gps} low point(s) not judged: GPS height far below the ground "
-            "(faulty log)"
-        )
-    if lows.terrain_unknown:
-        print(
-            f"    - {lows.terrain_unknown} low point(s) not judged: terrain unknown "
-            "(run comp-prep geo to download the missing tiles)"
-        )
-    print(
-        f"  Danger clusters (within {settings.cluster_m / 1000:g} km): {len(found)}; "
-        f"single events: {len(single)}"
-    )
-    print(
-        f"  Squares shown: traffic {len(maps.traffic)}, thermals {len(maps.thermals)} "
-        f"(+{len(maps.thermals_before_start)} before the start)"
-    )
+    for line in lines:
+        print(f"  {line}")
     print("  Routes: not yet (next step of spec 005)")
     if load is not None and load.list_problem:
         print(f"  Terrain tile list: {load.list_problem}")
     print(
         f"Maps for Google Earth: {out / 'routes.kml'}; tables: {out / 'traffic.csv'}, "
-        f"{out / 'thermals.csv'}, {out / 'danger.csv'}"
+        f"{out / 'thermals.csv'}, {out / 'danger.csv'}; what was left out: {out / 'summary.txt'}"
     )
-    incomplete = bool(skipped) or lows.terrain_unknown > 0 or bool(load and load.failed)
+    incomplete = (
+        bool(skipped)
+        or lows.terrain_unknown > 0
+        or lows.faulty_gps > 0
+        or no_gps_low > 0
+        or bool(load and load.failed)
+    )
     return 1 if incomplete else 0

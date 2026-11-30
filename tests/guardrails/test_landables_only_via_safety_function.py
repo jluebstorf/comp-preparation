@@ -11,7 +11,10 @@ reads the landable fields another way:
   add a turnpoint-only function in ``geo`` for that, never filter landables yourself);
 - the PO's checked list (``read_checked_list`` / ``parse_checked_list`` or the file name).
 
-Changing this test requires an ADR (ADR-0008).
+ADR-0012 allows one narrow second reader, ``airfields_for_flight_ends`` (airfield positions only,
+to tell where a past flight ended); it may be used only by the danger-map files listed below.
+
+Changing this test requires an ADR (ADR-0008, ADR-0012).
 """
 
 from __future__ import annotations
@@ -30,6 +33,8 @@ LANDABLE_FLAG = re.compile(r"\.landable\b|\bLANDABLE_STYLES\b")
 CHECKED_LIST_READER = re.compile(r"\b(?:read_checked_list|parse_checked_list)\b")
 # The file name as a path in code ("checked.csv" or ".../checked.csv"), not in prose or HTML.
 CHECKED_LIST_FILE = re.compile(r"[\"'/]checked\.csv[\"']")
+# ADR-0012: unchecked airfield positions, never for safety heights.
+FLIGHT_END_AIRFIELDS = re.compile(r"\b(?:airfields_for_flight_ends|AirfieldPosition)\b")
 
 RULES: list[tuple[re.Pattern[str], set[str] | str, str]] = [
     # (pattern, files allowed to contain it, what to use instead)
@@ -38,6 +43,11 @@ RULES: list[tuple[re.Pattern[str], set[str] | str, str]] = [
     (LANDABLE_FLAG, "geo/", "landables_for_safety"),
     (CHECKED_LIST_READER, {"geo/checked_list.py", "geo/run.py"}, "landables_for_safety"),
     (CHECKED_LIST_FILE, {"cli.py"}, "the --checked option of comp-prep geo"),
+    (
+        FLIGHT_END_AIRFIELDS,
+        {"geo/safety.py", "routes/flight.py", "routes/maps.py", "routes/run.py"},
+        "landables_for_safety (ADR-0012: airfield positions are for past flight ends only)",
+    ),
 ]
 
 
@@ -78,6 +88,8 @@ def test_the_patterns_catch_a_direct_read() -> None:
     assert CHECKED_LIST_FILE.search('csv.reader(open("landables/checked.csv"))')
     assert CHECKED_LIST_FILE.search('Path("landables") / "checked.csv"')
     assert not CHECKED_LIST_FILE.search("in ``landables/checked.csv``, it has")
+    assert FLIGHT_END_AIRFIELDS.search("from comp_prep.geo.safety import AirfieldPosition")
+    assert FLIGHT_END_AIRFIELDS.search("fields = airfields_for_flight_ends(db)")
 
 
 def test_the_safety_function_exists_where_the_guardrail_expects_it() -> None:

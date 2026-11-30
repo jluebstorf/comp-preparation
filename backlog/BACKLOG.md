@@ -36,6 +36,7 @@ top", or "what's next?", or edit this file directly on GitHub.
 
 ## Ideas
 <!-- Not yet clarified. The agent will ask questions before these move up. -->
+- [ ] B-042 · Spec 005 step 1 review minors (2026-11-30): thermal squares use the climb's mean position, not where it started; a log ending in the air counts as a landing; output files not written atomically; `--out` guard is case-sensitive on the Mac (data/Inbox); `open_log` path guard and the settings helpers duplicated from cards and untested for `../`; thresholds HOME_MIN_SHARE/ENGINE_MERGE_S/BELOW_GROUND_FAULTY_M in code, not settings; single outlanding positions precise to 1 m (do not share the files); split `run_routes` before step 2; event kinds as Literal/StrEnum; clearer duckdb error advice; warn if no airfields · S · value: medium · risk: reliability, privacy
 - [ ] B-041 · `comp-prep flights` prints log file names (they contain competition numbers) in the engine-sensor list; print counts or neutral numbers instead, in line with spec 005's "no flight IDs printed" · S · value: low · risk: privacy · found 2026-11-30 while exploring the 15 m flights
 - [ ] B-039 · Condor training task: pick a typical 15 m task from past Rieti competitions, export it for Condor, fly it there and compare own heights with the tool's commit heights to check the calculations · M · value: medium · PO 2026-11-30: a Condor scenery for the Apennines exists · PO idea 2026-11-30
 - [ ] B-016 · Start strategy analysis (start time/height, gaggles) · M · value: medium
