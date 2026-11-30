@@ -187,7 +187,7 @@ def write_csvs(maps: Maps, grid: Grid, out: Path) -> None:
         w = csv.writer(f)
         w.writerow(["kind", "cluster", "cluster_events", "day", "lat", "lon",
                     "height_above_valley_floor_m", "detail"])  # fmt: skip
-        rows = [(c.kind, f"C{n}", len(c.events), e) for n, c in enumerate(maps.clusters, 1)
+        rows = [(e.kind, f"C{n}", len(c.events), e) for n, c in enumerate(maps.clusters, 1)
                 for e in c.events] + [(e.kind, "", 1, e) for e in maps.single_events]  # fmt: skip
         for kind, cluster, size, e in rows:
             height = "" if e.height_m is None else f"{e.height_m:.0f}"

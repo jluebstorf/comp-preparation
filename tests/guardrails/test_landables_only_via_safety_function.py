@@ -34,7 +34,9 @@ CHECKED_LIST_READER = re.compile(r"\b(?:read_checked_list|parse_checked_list)\b"
 # The file name as a path in code ("checked.csv" or ".../checked.csv"), not in prose or HTML.
 CHECKED_LIST_FILE = re.compile(r"[\"'/]checked\.csv[\"']")
 # ADR-0012: unchecked airfield positions, never for safety heights.
-FLIGHT_END_AIRFIELDS = re.compile(r"\b(?:airfields_for_flight_ends|AirfieldPosition)\b")
+FLIGHT_END_AIRFIELDS = re.compile(
+    r"\b(?:airfields_for_flight_ends|AirfieldPosition|nearest_airfield)\b"
+)
 
 RULES: list[tuple[re.Pattern[str], set[str] | str, str]] = [
     # (pattern, files allowed to contain it, what to use instead)
@@ -90,6 +92,7 @@ def test_the_patterns_catch_a_direct_read() -> None:
     assert not CHECKED_LIST_FILE.search("in ``landables/checked.csv``, it has")
     assert FLIGHT_END_AIRFIELDS.search("from comp_prep.geo.safety import AirfieldPosition")
     assert FLIGHT_END_AIRFIELDS.search("fields = airfields_for_flight_ends(db)")
+    assert FLIGHT_END_AIRFIELDS.search("d, f = nearest_airfield(lat, lon, fields)")
 
 
 def test_the_safety_function_exists_where_the_guardrail_expects_it() -> None:

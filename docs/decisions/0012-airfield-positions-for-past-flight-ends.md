@@ -39,7 +39,7 @@ Option A. Safety heights, reach and "fields along a route" (spec 005 AC5-AC6) st
 
 ## Consequences
 - `tests/guardrails/test_landables_only_via_safety_function.py` gains a rule: the names
-  `airfields_for_flight_ends` and `AirfieldPosition` may appear only in `geo/safety.py` and the
+  `airfields_for_flight_ends`, `AirfieldPosition` and `nearest_airfield` may appear only in `geo/safety.py` and the
   three danger-map files. The commit-height code of spec 005 step 2 goes into its own module,
   which is not on that list.
 - ADR-0008 stays in force unchanged.

@@ -29,3 +29,16 @@ PO's Mac, ADR-0007). Work continues in a Claude Code session running on the Mac,
 - B-034: the PO's own field pass before the competition; B-035/B-036: review minors;
   B-037: direction/wind dependence; B-038: kneeboard map; B-039: Condor training task
   (an Apennines scenery exists).
+
+## Update 2026-11-30 (session on the PO's Mac)
+- Spec 005 confirmed (Google Earth first, fast = fastest third, starting thresholds) and five
+  rule changes accepted after exploring the real flights (see the spec's "Findings" and "Rule
+  changes").
+- **Step 1 built and reviewed** on branch `feat/005-routes-from-flights`: `comp-prep routes`
+  writes traffic, thermal and danger maps (`data/routes/`). ADR-0012 and a guardrail rule allow
+  unchecked airfield positions only for past flight ends. Review minors: backlog B-042.
+- **Next**: step 2 (AC4-AC6): routes between thermal areas, commit height with the spec 004
+  engine (`cards.settings` from `sections/assumptions.toml`, fields only from
+  `landables_for_safety`), point of no return, trap warning, fields along each route. Put the
+  commit-height code in its own module (not on ADR-0012's allowed list); split `run_routes`
+  first (B-042). Reuse the single pass over the logs.

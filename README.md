@@ -237,6 +237,26 @@ as on your LX9070** (ADR-0011).
   crossing. **Typical fast** and **top of band** come from the fastest third of the 15 m flights,
   with the number of flights behind them.
 
+### Maps from the 15 m flights (spec 005, step 1)
+Run `uv run comp-prep catalogue`, `uv run comp-prep flights` and `uv run comp-prep geo` first;
+then `uv run comp-prep routes`. Open `data/routes/routes.kml` in Google Earth; the layers can be
+switched on and off:
+
+- **Traffic**: 1 km squares the 15 m pilots glided through after their start (how many flights,
+  how many of them fast: fastest third of the day). Squares with fewer than 3 flights are hidden.
+- **Thermals**: where climbs of 200 m or more started, coloured by median climb rate, with median
+  top (GPS) and usual time; "weak" = fewer than 3 flights. Climbs before the start are a separate
+  layer (off by default).
+- **Danger**: outlandings (field landings and engine saves), landings at another airfield, and
+  low saves (below 300 m above the valley floor, away from airfields). Big markers are clusters
+  within 3 km.
+
+What was analysed and what was left out is in `data/routes/summary.txt` and in the KML
+description. **An empty area means no recorded event, not a safe area.** Heights are GPS heights
+above sea level and only come from logs with a checked altitude (ADR-0011). The thresholds are in
+`routes/settings.toml`. The files contain other pilots' flights: they stay in `data/` and are not
+for sharing. Routes with commit heights follow in the next step.
+
 ### Test
 `scripts/verify` runs everything: format, lint, type check, tests (coverage ≥ 85%) and the
 dependency audit.

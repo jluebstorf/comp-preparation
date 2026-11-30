@@ -6,6 +6,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 ## [Unreleased]
 
 ### Added
+- `comp-prep routes` (spec 005, step 1): maps from the 15 m flights for Google Earth
+  (`data/routes/routes.kml`, plus CSV tables): where pilots glide (traffic), where they climb
+  (thermals, 200 m or more, before and after the start apart) and where it went wrong
+  (outlandings including engine saves, landings at other airfields, low saves measured above the
+  valley floor), with clusters. Heights only from logs with a checked altitude (ADR-0011); what
+  was left out is written into the maps. Thresholds in `routes/settings.toml`. Unchecked
+  airfield positions are used only to tell where a past flight ended (ADR-0012).
 - `comp-prep cards`: safety-height cards for six key crossings (Terminillo, Gran Sasso,
   Sibillini / Norcia, Velino-Sirente, Val Roveto, passes toward Foligno): minimum safe height
   (calculated with a pessimistic LS3 polar, headwind, 300 m arrival, 150 m terrain clearance and

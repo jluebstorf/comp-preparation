@@ -33,6 +33,7 @@ from comp_prep.routes.maps import (
     thermal_squares,
     traffic_squares,
 )
+from comp_prep.routes.output import Maps, write_csvs
 from comp_prep.routes.settings import Settings, SettingsError, read_settings
 from comp_prep.routes.terrain_floor import FloatArray, valley_floor_m
 
@@ -265,3 +266,12 @@ def test_landings_at_the_home_airfield_are_not_events() -> None:
               Event(AIRFIELD_LANDING, DAY, *P, "landed at TERNI", place="TERNI"),
               _event(OUTLANDING, 0)]  # fmt: skip
     assert [e.place for e in drop_home_landings(events, home)] == ["TERNI", None]
+
+
+def test_danger_csv_keeps_each_events_own_kind_inside_a_cluster(tmp_path: Path) -> None:
+    found, single = clusters([_event(OUTLANDING, 0), _event(ENGINE_SAVE, 1000)], 3000.0)
+    maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=found,
+                single_events=single)  # fmt: skip
+    write_csvs(maps, Grid.from_settings(_settings()), tmp_path)
+    text = (tmp_path / "danger.csv").read_text(encoding="utf-8")
+    assert "\nengine save,C1,2," in text and "\noutlanding,C1,2," in text

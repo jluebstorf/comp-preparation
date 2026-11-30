@@ -190,7 +190,7 @@ def run_routes(
         thermals_before_start=thermal_squares(before, grid, settings.weak_below_flights),
         clusters=found,
         single_events=single,
-        notes=lines,
+        notes=list(lines),
     )
     lines.append(f"Squares shown: traffic {len(maps.traffic)}, thermals {len(maps.thermals)} "
                  f"(+{len(maps.thermals_before_start)} before the start)")  # fmt: skip
@@ -214,6 +214,8 @@ def run_routes(
         f"Maps for Google Earth: {out / 'routes.kml'}; tables: {out / 'traffic.csv'}, "
         f"{out / 'thermals.csv'}, {out / 'danger.csv'}; what was left out: {out / 'summary.txt'}"
     )
+    # Flights without trusted heights do not make the run incomplete: that is a lasting property
+    # of their logs (ADR-0011), counted and written into the maps, not something a rerun fixes.
     incomplete = (
         bool(skipped)
         or lows.terrain_unknown > 0
