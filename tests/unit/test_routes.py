@@ -306,3 +306,14 @@ def test_map_draws_only_busy_traffic_squares_and_thermal_dots_hidden_by_strength
     assert "<Point>" in strong_part and "<Polygon>" not in strong_part  # dots, not squares
     assert "<visibility>1</visibility>" not in strong_part  # off until switched on
     assert "ff800080" in kml  # strong climbs purple, never a traffic colour
+
+
+def test_cluster_label_is_short_on_the_map_and_full_in_the_popup(tmp_path: Path) -> None:
+    found, single = clusters([_event(OUTLANDING, 0), _event(ENGINE_SAVE, 1000)], 3000.0)
+    maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=found,
+                single_events=single)  # fmt: skip
+    write_kml(maps, Grid.from_settings(_settings()), tmp_path / "m.kml", traffic_min=30,
+              thermal_min=5)  # fmt: skip
+    kml = (tmp_path / "m.kml").read_text(encoding="utf-8")
+    assert "<name>2 outl.</name>" in kml
+    assert "2 x outlanding (1 day, 1 of them engine saves): " in kml
