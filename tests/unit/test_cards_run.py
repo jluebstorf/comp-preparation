@@ -429,6 +429,9 @@ def test_failed_lines_from_import_stops_before_any_card_is_written(
     (project / "sections" / "sections.csv").write_text(
         SECTIONS_HEADER + "Near home,42.40,12.80,42.45,12.80,3,x\n", encoding="utf-8"
     )
+    (project / "sections" / "assumptions.toml").write_bytes(
+        (ROOT / "sections" / "assumptions.toml").read_bytes()
+    )  # so that a run ignoring the failed import would really write cards
     kml = project / "bad.kml"
     kml.write_text("not xml", encoding="utf-8")
 
