@@ -87,7 +87,10 @@ cards (B-006) and the cockpit files (B-007).
    Given the database
    When any later feature asks for landable fields for a safety height
    Then it gets only fields marked `checked = yes` that have no impossible-position or duplicate
-   finding and a known terrain height. There is one function for this, and a guardrail test proves
+   finding and a known terrain height. Exception for duplicates (PO, 2026-11-30): if the PO checked
+   exactly one entry of a duplicate pair and both entries describe the same place (within 200 m
+   and 20 m of elevation), that entry is used and its twin is not; if both are checked, they
+   disagree, or name and code are identical, neither is used. There is one function for this, and a guardrail test proves
    that no other code reads landable fields for safety purposes directly.
 7. **AC7 – Summary and suspicious-field list**
    When the command finishes
@@ -147,10 +150,8 @@ cards (B-006) and the cockpit files (B-007).
 
 ## Open questions (for the PO)
 1. 500 km for "impossible position" instead of the confirmed 250 km (see above)?
-2. **Duplicates**: as confirmed, both entries of a duplicate pair are never used for safety. That
-   currently blocks **Rieti itself** (RIETI and the finish point 000RietiFin), Lavello and
-   Vallesanta. Proposal: a pair may be used if the PO checks **exactly one** entry of it and the
-   two entries agree (≤ 200 m apart, elevations within 20 m); the unchecked twin stays out.
+2. ~~Duplicates~~ — decided by the PO on 2026-11-30: yes, the one checked entry of a pair that
+   agrees is used (built; see AC6).
 
 ## Test mapping (filled in after build)
 All tests in `tests/unit/test_geo.py` unless named otherwise; synthetic data only.
@@ -161,7 +162,7 @@ All tests in `tests/unit/test_geo.py` unless named otherwise; synthetic data onl
 | AC2 | `test_airspace_zones_keep_class_name_heights_and_outline`, `test_airspace_heights_are_parsed_as_written`, `test_unreadable_zone_is_listed_with_its_line_and_others_kept`, `test_airspace_zone_without_ceiling_or_centre_is_reported`, `test_file_without_any_zone_is_an_error`, `test_arc_by_angles_runs_the_chosen_way_round`; file checksum: `test_command_loads_everything_and_prints_a_summary` | ✅ |
 | AC3 | `test_waypoint_file_gives_positions_types_and_runways`, `test_feet_and_southern_western_coordinates`, `test_unreadable_waypoint_line_is_reported_with_line_number`, `test_unclosed_quote_is_reported_instead_of_swallowing_the_next_line`, `test_reported_line_numbers_are_file_lines`, `test_line_with_more_columns_than_the_header_is_refused`, `test_waypoint_file_without_required_columns_is_an_error`, `test_coordinate_with_wrong_degree_digits_is_refused`, `test_related_tasks_section_is_not_read_as_waypoints` | ✅ |
 | AC4 | `test_position_far_from_rieti_is_impossible`, `test_position_beyond_the_confirmed_250_km_is_impossible`, `test_landable_field_at_sea_is_impossible`, `test_points_close_together_or_with_the_same_name_are_duplicates`, `test_turnpoint_on_top_of_an_airfield_is_not_a_duplicate`, `test_stated_elevation_far_from_terrain_is_flagged`, `test_landable_field_without_terrain_height_is_flagged`, `test_warning_words_are_found_once_each`, `test_warning_words_and_missing_runway_data_are_findings` | ✅ |
-| AC5 | `test_new_fields_start_not_checked_and_turnpoints_are_left_out`, `test_po_entries_are_never_overwritten`, `test_checked_field_moved_by_the_organisers_must_be_checked_again`, `test_checked_field_with_changed_elevation_must_be_checked_again`, `test_small_organiser_changes_keep_the_checked_position`, `test_field_removed_by_the_organisers_is_kept_and_marked`, `test_malformed_checked_list_stops_with_the_line_number`, `test_same_field_twice_in_the_checked_list_is_an_error`, `test_checked_list_without_required_columns_is_an_error`, `test_checked_list_saved_by_excel_with_semicolons_is_read`, `test_checked_list_is_written_only_when_it_changes`, `test_malformed_checked_list_stops_before_anything_is_written`, `test_checked_list_errors_name_the_file_line_after_a_multiline_note`, `test_empty_checked_list_file_stops_the_run` | ✅ |
-| AC6 | `test_only_checked_fields_without_blocking_findings_are_used_for_safety`, `test_checked_fields_at_sea_far_away_or_without_terrain_are_never_used`, `test_field_to_be_checked_again_is_never_used`, `test_blocking_findings_are_exactly_the_agreed_three`, `test_safety_function_refuses_an_outdated_database`; guardrail `tests/guardrails/test_landables_only_via_safety_function.py` | ✅ |
+| AC5 | `test_new_fields_start_not_checked_and_turnpoints_are_left_out`, `test_po_entries_are_never_overwritten`, `test_checked_field_moved_by_the_organisers_must_be_checked_again`, `test_checked_field_with_changed_elevation_must_be_checked_again`, `test_small_organiser_changes_keep_the_checked_position`, `test_field_removed_by_the_organisers_is_kept_and_marked`, `test_malformed_checked_list_stops_with_the_line_number`, `test_same_field_twice_in_the_checked_list_is_an_error`, `test_checked_list_without_required_columns_is_an_error`, `test_checked_list_saved_by_excel_with_semicolons_is_read`, `test_checked_list_is_written_only_when_it_changes`, `test_malformed_checked_list_stops_before_anything_is_written`, `test_checked_list_errors_name_the_file_line_after_a_multiline_note`, `test_empty_checked_list_file_stops_the_run`, `test_checked_list_with_old_mac_line_endings_is_read`, `test_run_says_which_checked_list_it_read_and_warns_about_lost_checks` | ✅ |
+| AC6 | `test_only_checked_fields_without_blocking_findings_are_used_for_safety`, `test_the_one_checked_entry_of_a_duplicate_pair_is_used_and_its_twin_is_not`, `test_duplicate_pair_with_both_entries_checked_is_not_used`, `test_duplicate_pair_that_disagrees_on_elevation_is_not_used`, `test_same_name_far_apart_is_not_the_same_place`, `test_same_name_and_code_twice_is_never_used`, `test_checked_fields_at_sea_far_away_or_without_terrain_are_never_used`, `test_field_to_be_checked_again_is_never_used`, `test_blocking_findings_are_exactly_the_agreed_three`, `test_safety_function_refuses_an_outdated_database`; guardrail `tests/guardrails/test_landables_only_via_safety_function.py` | ✅ |
 | AC7 | `test_command_loads_everything_and_prints_a_summary`, `test_suspicious_field_list_puts_landable_fields_and_worst_findings_first`, `test_failed_terrain_tile_makes_the_run_report_a_problem` | ✅ |
 | AC8 | `test_rerun_gives_the_same_result_and_works_offline`, `test_geo_command_refuses_to_write_outside_data`, `test_newest_competition_files_are_chosen_and_ambiguity_is_refused`; guardrail `test_no_flight_data_in_git.py` (database and tiles stay out of git) | ✅ |

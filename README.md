@@ -192,6 +192,10 @@ Excel). Every field starts as `checked = no`. After you have checked a field you
 `comp-prep geo` again. Only fields marked `yes` without a blocking finding (impossible position,
 duplicate, unknown terrain height) are ever used for safety heights. If the organisers later move
 a field by more than 100 m or change its elevation by more than 20 m, it goes back to `re-check`.
+A field listed twice (e.g. RIETI and 000RietiFin): mark only the one entry you checked as `yes`;
+the other stays out. If you mark both, neither is used.
+After each run, check the line "Checked list read and written: <full path>": it must be the file
+you edited.
 Write corrections (e.g. "real elevation 120 m") in `notes`; do not change the position or
 elevation columns, or the field goes back to `re-check` on the next run.
 

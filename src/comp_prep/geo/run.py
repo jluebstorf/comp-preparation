@@ -11,6 +11,7 @@ from pathlib import Path
 import duckdb
 
 from comp_prep.geo.checked_list import (
+    GONE,
     CheckedListError,
     merge,
     read_checked_list,
@@ -21,6 +22,7 @@ from comp_prep.geo.checks import (
     RIETI_LAT,
     RIETI_LON,
     check_points,
+    resolve_duplicates,
 )
 from comp_prep.geo.cup import CupError, Waypoint, read_cup
 from comp_prep.geo.geometry import distance_m
@@ -115,6 +117,7 @@ def run_geo(
         cup_path, airspace_path = inputs.cup, inputs.airspace
         waypoints = read_cup(cup_path)
         airspace_file = read_openair(airspace_path)
+        list_existed = checked_path.exists()
         existing = read_checked_list(checked_path)
     except (GeoInputError, CupError, OpenAirError, CheckedListError, OSError) as error:
         print(f"Cannot load terrain, airspace and landables: {error}")
@@ -135,6 +138,8 @@ def run_geo(
         )
         return 2
     merged = merge(existing, landables)
+    checked_yes = {e.key for e in merged.entries if e.checked == "yes" and e.status != GONE}
+    points = resolve_duplicates(points, checked_yes)
     try:
         changed = write_checked_list(checked_path, merged.entries)
         sources = [
@@ -170,7 +175,15 @@ def run_geo(
     ):
         print(line)
     print(f"Waypoints from {cup_path.name}")
-    print(f"Checked list: {checked_path}" + (" (updated)" if changed else " (unchanged)"))
+    state = "created new" if not list_existed else "updated" if changed else "unchanged"
+    print(f"Checked list read and written: {checked_path.resolve()} ({state})")
+    lost = [e.name for e in merged.entries if e.status == GONE and e.checked == "yes"]
+    if lost:
+        print(
+            f"WARNING: {len(lost)} field(s) you marked yes are not in the organisers' file under "
+            f"the same name and code, so they are not used: {', '.join(lost)}. Check that name and "
+            "code were not changed when the list was saved."
+        )
     print(f"Database: {out / 'geo.duckdb'}; suspicious fields: {out / 'suspicious-fields.html'}")
     problems = load.failed or airspace_file.problems or waypoints.problems
     return 1 if problems else 0
