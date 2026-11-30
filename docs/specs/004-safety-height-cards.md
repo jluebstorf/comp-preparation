@@ -44,7 +44,8 @@ The result is one printable page with all cards plus a CSV file.
    - **headwind** = a wind of the 75th percentile of the past days' wind speeds at that height
      (spec 002 day wind), at least 15 km/h, always blowing against the glide (see open question 4);
    - arrival **300 m above the field** + **30 m GPS margin**; the glide path must also stay at
-     least **150 m above the terrain** all the way (Copernicus, every 100 m along the path);
+     least **150 m above the terrain** all the way (Copernicus, checked every 25 m along the path,
+     finer than the 30 m grid, taking the highest grid point around each check so no peak is missed);
    - no warm-air credit, no lift assumed.
    The card's minimum safe height is the highest of these values along the crossing (rounded up
    to the next 10 m), and the card names the point where it occurs and the field it relies on. A

@@ -25,5 +25,6 @@ airspace_warning_m = 300         # ADR-0011 condition 3
 
 [computation]
 point_spacing_m = 500            # points along each crossing
-path_sample_m = 100              # terrain checks along each glide path
+path_sample_m = 25               # terrain checks along each glide path (finer than the 30 m grid;
+                                 # the highest grid point around each check counts)
 highest_start_m = 4000           # above this: "no safe glide"

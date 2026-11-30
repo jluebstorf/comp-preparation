@@ -272,6 +272,46 @@ class Terrain:
         bottom = h[r0 + 1, c0] * (1 - fc) + h[r0 + 1, c0 + 1] * fc
         return float(top * (1 - fr) + bottom * fr)
 
+    def heights_m(
+        self,
+        lats: npt.NDArray[np.float64],
+        lons: npt.NDArray[np.float64],
+        *,
+        highest_corner: bool = False,
+    ) -> npt.NDArray[np.float64]:
+        """:meth:`height_m` for many points at once; NaN where the height is unknown.
+
+        ``highest_corner``: the highest of the four grid points around each point instead of the
+        interpolated height, so that a peak between two samples is never missed (for safety
+        checks along a glide path sampled more finely than the grid).
+        """
+        out = np.full(lats.shape, np.nan)
+        keys = np.stack([np.floor(lats), np.floor(lons)], axis=-1).astype(int)
+        for key in {(int(k[0]), int(k[1])) for k in keys.reshape(-1, 2)}:
+            mask = (keys[..., 0] == key[0]) & (keys[..., 1] == key[1])
+            if key in self._sea:
+                out[mask] = 0.0
+                continue
+            tile = self._tile(key)
+            if tile is None:
+                continue
+            rows, cols = tile.heights.shape
+            r = np.clip((tile.top_lat - lats[mask]) / tile.step_lat, 0.0, rows - 1.0)
+            c = np.clip((lons[mask] - tile.left_lon) / tile.step_lon, 0.0, cols - 1.0)
+            r0 = np.minimum(r.astype(int), rows - 2)
+            c0 = np.minimum(c.astype(int), cols - 2)
+            h = tile.heights
+            if highest_corner:
+                out[mask] = np.maximum.reduce(
+                    [h[r0, c0], h[r0, c0 + 1], h[r0 + 1, c0], h[r0 + 1, c0 + 1]]
+                )
+                continue
+            fr, fc = r - r0, c - c0
+            top = h[r0, c0] * (1 - fc) + h[r0, c0 + 1] * fc
+            bottom = h[r0 + 1, c0] * (1 - fc) + h[r0 + 1, c0 + 1] * fc
+            out[mask] = top * (1 - fr) + bottom * fr
+        return out
+
     def _tile(self, key: tuple[int, int]) -> _Tile | None:
         if key not in self._ready:
             return None
