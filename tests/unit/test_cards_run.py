@@ -296,6 +296,7 @@ def test_crossings_go_to_google_earth_and_come_back_moved(tmp_path: Path) -> Non
     assert (rows[1]["end_lat"], rows[1]["end_lon"]) == ("42.650000", "12.700000")
     assert rows[1]["corridor_km"] == "4" and rows[1]["notes"] == "keep me"
     assert (rows[2]["start_lat"], rows[2]["end_lon"]) == ("42.300000", "13.000000")  # first, last
+    assert rows[2]["corridor_km"] == "3"  # new crossings get a 3 km corridor
     assert notes == ["moved 'Ridge B'", "added 'New pass'"]
 
 
@@ -361,3 +362,86 @@ def test_cards_run_writes_the_google_earth_file_and_the_diagnosis(
     _run_cards(project, "Near home,42.40,12.80,42.45,12.80,3,\n")
     assert "<name>Near home</name>" in (project / "data/cards/crossings.kml").read_text("utf-8")
     assert "0 of 0 came into the corridor, 0 crossed it the other way" in capsys.readouterr().out
+
+
+KML_HEAD = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+
+
+def _kml_line(name: str, a: tuple[float, float], b: tuple[float, float]) -> str:
+    return (f"<Placemark><name>{name}</name><LineString><coordinates>{a[1]},{a[0]},0 "
+            f"{b[1]},{b[0]},0</coordinates></LineString></Placemark>")  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    "kml",
+    [
+        "not xml at all",
+        KML_HEAD + _kml_line("Near home", (42.40, 12.80), (42.401, 12.80)) + "</Document></kml>",
+        KML_HEAD + _kml_line("Near home", (42.40, 12.80), (52.40, 12.80)) + "</Document></kml>",
+    ],
+    ids=["broken file", "line under 1 km", "far from Rieti"],
+)
+def test_bad_lines_leave_the_crossings_file_exactly_as_it_was(
+    tmp_path: Path, kml: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from comp_prep.cards.run import import_lines
+
+    sections_file = tmp_path / "sections.csv"
+    sections_file.write_text(SECTIONS_HEADER + "Near home,42.40,12.80,42.45,12.80,3,x\n",
+                             encoding="utf-8")  # fmt: skip
+    before = sections_file.read_bytes()
+    path = tmp_path / "edited.kml"
+    path.write_text(kml, encoding="utf-8")
+
+    assert import_lines(path, sections_file) == 2
+
+    assert sections_file.read_bytes() == before
+    assert "The crossings file is unchanged" in capsys.readouterr().out
+
+
+def test_lines_from_option_moves_the_crossings_and_makes_the_cards(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(project)  # the command works with data/, landables/ and sections/ here
+    sections_dir = project / "sections"
+    sections_dir.mkdir()
+    (sections_dir / "sections.csv").write_text(
+        SECTIONS_HEADER + "Near home,42.40,12.80,42.45,12.80,3,x\n", encoding="utf-8"
+    )
+    (sections_dir / "assumptions.toml").write_bytes(
+        (ROOT / "sections" / "assumptions.toml").read_bytes()
+    )
+    kml = project / "edited.kml"
+    kml.write_text(KML_HEAD + _kml_line("Near home", (42.40, 12.80), (42.47, 12.82))
+                   + "</Document></kml>", encoding="utf-8")  # fmt: skip
+
+    main(["cards", "--lines-from", str(kml)])
+
+    assert "42.470000,12.820000" in (sections_dir / "sections.csv").read_text("utf-8")
+    assert "12.820000,42.470000" in (project / "data/cards/crossings.kml").read_text("utf-8")
+
+
+def test_failed_lines_from_import_stops_before_any_card_is_written(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(project)
+    (project / "sections").mkdir()
+    (project / "sections" / "sections.csv").write_text(
+        SECTIONS_HEADER + "Near home,42.40,12.80,42.45,12.80,3,x\n", encoding="utf-8"
+    )
+    kml = project / "bad.kml"
+    kml.write_text("not xml", encoding="utf-8")
+
+    assert main(["cards", "--lines-from", str(kml)]) == 2
+    assert not (project / "data" / "cards").exists()
+
+
+def test_the_card_shows_the_diagnosis_numbers(tmp_path: Path) -> None:
+    from comp_prep.cards.report import write_html
+
+    observed = Observed([], 0, 0, None, None, True, {}, flights_read=3, near_flights=2,
+                        reverse_crossings=1)  # fmt: skip
+    card = make_card(_result(_field("F"), 1500.0), observed, [], _settings())
+    write_html([card], _settings(), "wind", tmp_path / "c.html")
+    page = (tmp_path / "c.html").read_text("utf-8")
+    assert "of 3 15 m logs read, 2 came into the corridor and 1 crossed it the other way" in page

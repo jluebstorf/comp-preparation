@@ -223,7 +223,8 @@ as on your LX9070** (ADR-0011).
 - The crossings are in `sections/sections.csv`: name, start and end point, corridor width. The
   first six were drawn by the agent; correct them in Google Earth: open
   `data/cards/crossings.kml` (written by every run), drag the ends of each line (or add a new
-  line; it is flown from its first to its last point), save it as KML (File → Save → Save Place
+  line; it is flown from its first to its last point; drag a new line into the "Key
+  crossings" folder, or it is not saved with the file), save it as KML (not KMZ) (File → Save → Save Place
   As…, type KML), then run `uv run comp-prep cards --lines-from <saved file>.kml`. Lines are
   matched by name; a crossing missing from the file is kept (delete it in the CSV).
 - The summary line of each crossing says how many 15 m logs were read, how many came into the

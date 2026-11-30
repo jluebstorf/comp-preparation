@@ -314,8 +314,14 @@ def test_diagnosis_counts_logs_read_flights_near_and_reverse_crossings(tmp_path:
     reverse = Log([(_north(HOME, 10_000.0), 150.0), (_north(BEYOND, 10_000.0), 150.0),
                    (BEYOND, 150.0), (HOME, 150.0)])  # fmt: skip
     away = Log([(_north(HOME, 10_000.0), 150.0)])  # never near the corridor
+    # Parallel to the section, 3 km to the side: inside 0..length along it, but outside the 4 km
+    # corridor (2 km each side), so it is not "near".
+    beside = Log([(_north(START, 3_000.0), 150.0), (_north(END, 3_000.0), 150.0)])
 
-    result = _run(tmp_path, [Flight("a", _through()), Flight("b", reverse), Flight("c", away)])
+    flights = [Flight("a", _through()), Flight("b", reverse), Flight("b2", reverse),
+               Flight("c", away), Flight("d", beside)]  # fmt: skip
+    result = _run(tmp_path, flights)
 
-    assert (result.flights_read, result.near_flights, result.reverse_crossings) == (3, 2, 1)
+    # 1 forward and 2 reverse crossings: swapping the direction would give 1 instead of 2.
+    assert (result.flights_read, result.near_flights, result.reverse_crossings) == (5, 3, 2)
     assert result.n_flights == 1
