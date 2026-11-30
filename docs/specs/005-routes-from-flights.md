@@ -200,7 +200,8 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
 - **Reached share**: a pilot whose last climb before an outlanding, engine save or landing at
   another airfield was in the start area, and who came down within 8 km of a route's path from
   it, did not reach the end of that route (the nearest one); landings at airfields are shown
-  separately. A pilot who flew the route never counts as failed on it.
+  separately. A glide with an engine run inside it does not count as reaching the end (the
+  engine save counts as not reached); a pilot counts as failed only before reaching the end.
 - **Trap count**: of the route's pilots, those who landed out (field or engine) after arriving and
   within 20 km of the end area's centre.
 - **Observed heights**: medians from fewer than 3 flights are shown as "too few".

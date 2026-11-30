@@ -468,3 +468,14 @@ def test_csv_says_in_words_when_the_point_of_no_return_is_at_the_start(tmp_path:
     write_routes_csv(maps, tmp_path / "routes.csv")
     text = (tmp_path / "routes.csv").read_text(encoding="utf-8")
     assert ",at the start," in text and ",n/a (no commit height)," in text
+
+
+def test_engine_run_inside_a_glide_is_not_reaching_the_end() -> None:
+    # Review round 2: f5 left A, started the engine on the way and then reached B.
+    hops = [_hop(f"f{i}", d) for i, d in enumerate([*FIVE_DAYS, DAY])]
+    motored = hops[5]
+    engine = Event(ENGINE_SAVE, DAY, *_east(14_000), "engine", flight_id="f5",
+                   utc_s=(motored.start_utc_s + motored.end_utc_s) / 2)  # fmt: skip
+    (route,) = _routes(hops, [engine])
+    assert route.flights == 5 and "f5" not in {h.flight_id for h in route.hops}
+    assert route.failed == 1 and route.reached_share == pytest.approx(5 / 6)

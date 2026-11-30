@@ -16,8 +16,10 @@ The typical path is the median, point by point, of the hops' resampled paths. Nu
 only those of its glides: a pilot who climbed once and then landed out counts) before an
 outlanding, engine save or landing at another airfield lies in A, and whose landing (or engine
 start) is within ``area_radius_m`` of a route's path from A, did not reach the end of that route
-(the nearest such route). A flight that is among the route's own flights never counts as
-failed on it. Reached share = flights that reached B / (those + those that did not).
+(the nearest such route). A glide with an engine run inside it never counts as reaching the
+end (the engine save counts as not reached), and a flight counts as failed on a route only if
+it had not already reached its end before. Reached share = flights that reached B / (those +
+those that did not).
 
 **Trap count**: of the route's flights, those with an outlanding or engine save after arriving in
 B and within ``trap_after_m`` of B's centre (spec 005, AC5).
@@ -164,8 +166,15 @@ def build_routes(
         i = nearest_centre((climb.lat_deg, climb.lon_deg), centres, settings.area_radius_m)
         return None if i is None else areas[i]
 
+    engine: dict[str, list[float]] = defaultdict(list)
+    for e in failures:
+        if e.kind == ENGINE_SAVE:
+            engine[e.flight_id].append(e.utc_s)
     groups: dict[tuple[int, int], dict[str, Hop]] = defaultdict(dict)
     for hop in sorted(hops, key=lambda h: (h.flight_id, h.start_utc_s)):
+        if any(hop.start_utc_s <= t <= hop.end_utc_s for t in engine[hop.flight_id]):
+            continue  # an engine run on the way is no glide that reached the end
+
         start, end = area_of(hop.from_climb), area_of(hop.to_climb)
         if start is None or end is None or start == end:
             continue
@@ -222,8 +231,8 @@ def _failed_counts(
         if not options:
             continue
         _, a, b, chosen = min(options, key=lambda o: (o[0], o[2].number))
-        if any(h.flight_id == event.flight_id for h in chosen):
-            continue  # it reached the end of this route (e.g. on its way out)
+        if any(h.flight_id == event.flight_id and h.end_utc_s <= event.utc_s for h in chosen):
+            continue  # it had already reached the end of this route (e.g. on its way out)
         group = AIRFIELD_LANDING if event.kind == AIRFIELD_LANDING else OUTLANDING
         counted[(a.number, b.number, group)].add(event.flight_id)
     return {k: len(v) for k, v in counted.items()}
