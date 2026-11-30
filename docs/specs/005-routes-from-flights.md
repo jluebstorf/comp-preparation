@@ -190,3 +190,19 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
   at any distance from the route's end; climb areas of 8 km radius; a route needs pilots on at
   least 3 different days. First real run: 104 routes, 102 with a commit height (1,390-3,980 m,
   median 2,220 m), 2 trap warnings (no field reachable from the end below 4,000 m).
+
+## How step 2 (routes) reads the rules (built 2026-11-30)
+- **Climb areas**: thermal squares busiest first; a square becomes an area centre unless it is
+  within 8 km of an earlier one; every climb belongs to the nearest centre within 8 km; areas
+  with climbs from fewer than 5 flights are dropped. Named T1, T2, ... by flights.
+- **Hops**: from the end of a climb of 200 m or more to the start of the next, after the pilot's
+  start; a flight without a start time gives no hops (counted in the summary).
+- **Reached share**: a pilot whose last climb before an outlanding, engine save or landing at
+  another airfield was in the start area, and who came down within 8 km of a route's path from
+  it, did not reach the end of that route (the nearest one); landings at airfields are shown
+  separately. A pilot who flew the route never counts as failed on it.
+- **Trap count**: of the route's pilots, those who landed out (field or engine) after arriving and
+  within 20 km of the end area's centre.
+- **Observed heights**: medians from fewer than 3 flights are shown as "too few".
+- **Point of no return**: from the unrounded commit height, no lift, back to the start area's
+  best usable field; unknown terrain on the way back counts as out of reach.

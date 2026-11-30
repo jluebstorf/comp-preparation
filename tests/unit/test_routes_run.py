@@ -5,6 +5,7 @@ Simulated flights only (igc_fixtures.Sim); no real logs, names or competition nu
 
 from __future__ import annotations
 
+import csv
 import dataclasses
 import math
 from datetime import date
@@ -472,3 +473,88 @@ def test_routes_refuse_a_changed_checked_list(
     )
     assert code == 2
     assert "changed since the last run" in capsys.readouterr().out
+
+
+def test_routes_command_finds_a_route_with_a_commit_height(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Five simulated flights on three days: tow, thermal 1, 24 km glide, thermal 2, glide, land.
+    sim = Sim().ground(60).tow(300)
+    c1 = (float(sim.t), sim.rows[-1][1], sim.rows[-1][2])
+    sim.circle(300, 2.0)
+    c1_end = float(sim.t)
+    sim.glide(600)
+    c2 = (float(sim.t), sim.rows[-1][1], sim.rows[-1][2])
+    sim.circle(300, 2.0)
+    c2_end = float(sim.t)
+    sim.glide(300).land()
+    log = sim.igc()
+    landing = (sim.rows[-1][1], sim.rows[-1][2])
+    inbox = tmp_path / "inbox"
+    (inbox / "c").mkdir(parents=True)
+    flights_db, catalogue_db, geo_db = (tmp_path / n for n in ("f.duckdb", "c.duckdb", "g.duckdb"))
+    days = [DAY, DAY, date(2026, 8, 16), date(2026, 8, 17), date(2026, 8, 17)]
+    with duckdb.connect(str(flights_db)) as con:
+        con.execute(FLIGHTS_SCHEMA)
+        con.execute("INSERT INTO day_wind (day, band_low_m, window_start_local_h, wind_kmh, "
+                    "weak) VALUES (?, 1500, 14, 20.0, false)", [DAY])  # fmt: skip
+        for i, day in enumerate(days):
+            fid, file = f"c|{i}|R{i}", f"c/r{i}.igc"
+            (inbox / file).write_text(log, encoding="latin-1")
+            con.execute("INSERT INTO flights (flight_id, file, day, wingspan_m, qnh_hpa, "
+                        "release_local_h, reliable, altitude_uncertain) "
+                        "VALUES (?, ?, ?, 15, 1014, ?, true, false)",
+                        [fid, file, day, c1[0] / 3600 + 2 - 0.05])  # fmt: skip
+            for start, end, lat, lon in ((c1[0], c1_end, c1[1], c1[2]),
+                                         (c2[0], c2_end, c2[1], c2[2])):  # fmt: skip
+                con.execute("INSERT INTO climbs (flight_id, start_utc_s, end_utc_s, lat_deg, "
+                            "lon_deg, gain_m, climb_mps, top_gps_m, start_local_h) VALUES "
+                            "(?, ?, ?, ?, ?, 600, 2.0, 2000, 14.0)",
+                            [fid, start, end, lat, lon])  # fmt: skip
+            con.execute("INSERT INTO glides (flight_id, start_utc_s, end_utc_s) VALUES (?, ?, ?)",
+                        [fid, c1_end, c2[0]])  # fmt: skip
+    with duckdb.connect(str(catalogue_db)) as con:
+        con.execute(CATALOGUE_SCHEMA)
+        for i, day in enumerate(days):
+            con.execute("INSERT INTO results (flight_id, class_slug, day, status, speed_kmh, "
+                        "start_time) VALUES (?, 'corsa', ?, 'finished', ?, '13:20:00')",
+                        [f"c|{i}|R{i}", day, 100.0 + i])  # fmt: skip
+    checked = tmp_path / "checked.csv"
+    checked.write_text("name,checked\nFIELD,yes\n", encoding="utf-8")
+    with duckdb.connect(str(geo_db)) as con:
+        con.execute(GEO_SCHEMA)
+        con.execute("INSERT INTO sources VALUES ('checked list', ?, ?)",
+                    [str(checked), file_sha256(checked)])  # fmt: skip
+        con.execute("INSERT INTO waypoints (name, code, kind, landable, lat_deg, lon_deg, "
+                    "elevation_m, terrain_m, finding_kinds, findings, source, checked) VALUES "
+                    "('RIETI', 'RIETI', 'airfield (grass)', true, ?, ?, 390, NULL, [], [], "
+                    "'organisers', NULL), ('FIELD', 'FIELD', 'outlanding field', true, ?, ?, "
+                    "400, 400, [], [], 'organisers', 'yes')", [LAT0, LON0, *landing])  # fmt: skip
+    terrain_dir = tmp_path / "terrain"
+    tiles = [(41, 12), (41, 13), (42, 12), (42, 13)]
+    Terrain(terrain_dir).prepare(
+        tiles, offline=False, fetch=FakeHost({t: tile_bytes(*t) for t in tiles}), pause_s=0
+    )
+
+    code = run_routes(
+        safety_settings_path=ROOT / "sections" / "assumptions.toml",
+        checked_path=checked,
+        settings_path=ROOT / "routes" / "settings.toml",
+        flights_db=flights_db,
+        catalogue_db=catalogue_db,
+        geo_db=geo_db,
+        inbox=inbox,
+        terrain_dir=terrain_dir,
+        out=tmp_path / "routes",
+    )
+
+    printed = capsys.readouterr().out
+    assert code == 0, printed
+    assert "Routes: 1 between 2 climb areas (5 glides from climb to climb)" in printed
+    (row,) = list(csv.DictReader((tmp_path / "routes" / "routes.csv").open(encoding="utf-8")))
+    assert row["route"] == "R1" and row["flights"] == "5" and row["days"] == "3"
+    assert row["commit_field"] == "FIELD" and int(row["commit_m_msl_gps"]) % 10 == 0
+    # Flat 400 m terrain, glide ratio from the degraded LS3 polar in a 20 km/h headwind: the
+    # arrival term decides, so the commit height is at least field + 300 m arrival + 30 m GPS.
+    assert int(row["commit_m_msl_gps"]) > 730 and row["limited_by"] == "arrival"
+    assert "R1" in (tmp_path / "routes" / "routes.kml").read_text(encoding="utf-8")
