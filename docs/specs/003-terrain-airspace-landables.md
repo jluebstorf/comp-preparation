@@ -89,8 +89,9 @@ cards (B-006) and the cockpit files (B-007).
    Then it gets only fields marked `checked = yes` that have no impossible-position or duplicate
    finding and a known terrain height. Exception for duplicates (PO, 2026-11-30): if the PO checked
    exactly one entry of a duplicate pair and both entries describe the same place (within 200 m
-   and 20 m of elevation), that entry is used and its twin is not; if both are checked, they
-   disagree, or name and code are identical, neither is used. There is one function for this, and a guardrail test proves
+   and 20 m of elevation, both elevations stated), that entry is used and its twin is not; if both
+   are checked, they disagree, or name and code are identical (ignoring upper/lower case), neither
+   is used. The used entry shows the finding "duplicate (resolved)" ([ADR-0009](../decisions/0009-checked-entry-of-a-duplicate-pair.md)). There is one function for this, and a guardrail test proves
    that no other code reads landable fields for safety purposes directly.
 7. **AC7 – Summary and suspicious-field list**
    When the command finishes
@@ -98,7 +99,8 @@ cards (B-006) and the cockpit files (B-007).
    with the file version, points per type, landable fields checked / not checked / re-check, number
    of findings per kind) and writes `data/geo/suspicious-fields.html` and `.csv`, listing each
    field with a finding, its findings and the terrain height next to the stated elevation, worst
-   first (impossible position, duplicate, elevation mismatch, warning words, missing data).
+   first (impossible position, duplicate, no terrain height, elevation mismatch, warning words,
+   duplicate (resolved), missing data); landable fields before turnpoints.
 8. **AC8 – Safe re-runs, private**
    Re-running replaces the previous database contents (no duplicates) and gives the same result for
    the same inputs. The database and terrain tiles are written only under `data/` (never into git);
@@ -131,6 +133,8 @@ cards (B-006) and the cockpit files (B-007).
 - PO, 2026-11-29 (spec confirmation): 1 terrain area A (all landable fields + 20 km); 2 only the
   newest airspace file; 3 checked list with automatic "re-check"; 4 thresholds as proposed; add
   the phone number to the checked list.
+- PO, 2026-11-30: duplicates may be used through the one checked entry (ADR-0009). Distance
+  limit: under discussion.
 - [ADR-0008](../decisions/0008-terrain-source-and-checked-landables.md): terrain source, reader
   library (`tifffile` + `imagecodecs`, not `rasterio`), and the guardrail test for AC6.
 
