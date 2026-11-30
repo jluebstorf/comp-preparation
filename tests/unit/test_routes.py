@@ -317,3 +317,16 @@ def test_cluster_label_is_short_on_the_map_and_full_in_the_popup(tmp_path: Path)
     kml = (tmp_path / "m.kml").read_text(encoding="utf-8")
     assert "<name>2 outl.</name>" in kml
     assert "2 x outlanding (1 day, 1 of them engine saves): " in kml
+
+
+def test_every_danger_icon_is_one_that_exists(tmp_path: Path) -> None:
+    from comp_prep.routes.output import unknown_icons
+
+    events = [_event(LOW_SAVE, 0), _event(OUTLANDING, 50_000), _event(ENGINE_SAVE, 100_000),
+              Event(AIRFIELD_LANDING, DAY, *P, "x", place="X")]  # fmt: skip
+    found, single = clusters(events, 3000.0)
+    maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=found,
+                single_events=single)  # fmt: skip
+    write_kml(maps, Grid.from_settings(_settings()), tmp_path / "m.kml", traffic_min=30,
+              thermal_min=5)  # fmt: skip
+    assert unknown_icons((tmp_path / "m.kml").read_text(encoding="utf-8")) == set()

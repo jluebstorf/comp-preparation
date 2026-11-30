@@ -45,7 +45,7 @@ DANGER_STYLE = {
     OUTLANDING: ("ff0000ff", "http://maps.google.com/mapfiles/kml/shapes/caution.png"),
     ENGINE_SAVE: ("ff00a5ff", "http://maps.google.com/mapfiles/kml/shapes/caution.png"),
     AIRFIELD_LANDING: ("ffff8000", "http://maps.google.com/mapfiles/kml/shapes/airports.png"),
-    LOW_SAVE: ("ff00ffff", "http://maps.google.com/mapfiles/kml/shapes/arrow-down.png"),
+    LOW_SAVE: ("ff00ffff", "http://maps.google.com/mapfiles/kml/shapes/triangle.png"),
 }
 SHORT_KIND = {OUTLANDING: "outl.", AIRFIELD_LANDING: "airf.", LOW_SAVE: "low"}
 ARROW_ICON = "http://maps.google.com/mapfiles/kml/shapes/arrow.png"  # points north at heading 0
@@ -143,6 +143,19 @@ def _styles() -> str:
                    f"<scale>0.8</scale><Icon><href>{FIELD_ICON}</href></Icon></IconStyle>"
                    "<LabelStyle><scale>0.6</scale></LabelStyle></Style>")  # fmt: skip
     return "".join(out)
+
+
+# Icons on Google's server checked to exist (HTTP 200) on 2026-11-30; a missing one shows as a
+# red X in Google Earth (arrow-down.png did).
+KNOWN_ICONS = frozenset(
+    f"http://maps.google.com/mapfiles/kml/shapes/{name}.png"
+    for name in ("arrow", "caution", "airports", "forbidden", "shaded_dot", "flag", "triangle")
+)
+
+
+def unknown_icons(kml: str) -> set[str]:
+    """Icon links in the file that are not on the checked list (should be empty)."""
+    return set(re.findall(r"<href>([^<]+)</href>", kml)) - KNOWN_ICONS
 
 
 def used_styles_are_defined(kml: str) -> set[str]:
