@@ -35,6 +35,7 @@ top", or "what's next?", or edit this file directly on GitHub.
 
 ## Ideas
 <!-- Not yet clarified. The agent will ask questions before these move up. -->
+- [ ] B-039 · Condor training task: pick a typical 15 m task from past Rieti competitions, export it for Condor, fly it there and compare own heights with the tool's commit heights to check the calculations · M · value: medium · first check: is there a Condor scenery covering Rieti / the central Apennines? · PO idea 2026-11-30
 - [ ] B-016 · Start strategy analysis (start time/height, gaggles) · M · value: medium
 - [ ] B-017 · Final glide analysis (where pilots started final glide, margins) · S · value: medium
 - [ ] B-027 · Final glide along the ridges: when can you safely start a final glide that follows the ridge (ridge lift, landables along the way) even if the straight-line glide doesn't work yet · M · value: high · risk: reliability (safety) · related B-017, B-024 · PO idea 2026-11-29
