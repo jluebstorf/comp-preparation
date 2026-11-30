@@ -1,7 +1,7 @@
 # Spec 004 · Safety-height cards for key crossings
 
 - **Backlog item**: B-006
-- **Status**: Draft (2026-11-30), waiting for the PO's confirmation
+- **Status**: Draft (2026-11-30) → Confirmed by PO (2026-11-30; terrain clearance still open)
 - **Size**: L
 
 ## Summary (plain language)
@@ -83,13 +83,14 @@ The result is one printable page with all cards plus a CSV file.
 - The PO's own flights (B-014).
 
 ## Open questions (for the PO)
-1. **LS3 polar source.** Default: the polar from your LS3 flight manual (three points: speed and
-   sink); I'll ask you for the numbers, or take the polar SeeYou or your LX9070 uses for "LS3"
-   if you tell me which one you fly with.
+1. ~~LS3 polar source~~ — PO, 2026-11-30: use a public polar database. Taken from the XCSoar
+   polar list ("LS-3": reference mass 383 kg; 93 km/h −0.64 m/s, 127 km/h −0.93 m/s,
+   148.2 km/h −1.28 m/s; best glide ≈ 41 at ≈ 104 km/h; with sink 20 % worse ≈ 34.5; source
+   recorded in the settings file). The PO can compare it with the LS3 polar in the LX9070.
 2. **Terrain clearance en route: 150 m** above the terrain along the glide path (separate from
    the 300 m arrival height). OK?
-3. **Fastest third** as "fast pilots". OK, or the top 10 by day result?
-4. **Headwind for a general card.** You agreed "the day's headwind, at least 15 km/h", but these
+3. ~~Fastest third~~ — PO, 2026-11-30: yes.
+4. ~~Headwind for a general card~~ — accepted with the spec (PO "yes", 2026-11-30): default below. You agreed "the day's headwind, at least 15 km/h", but these
    cards are not for one day (day cards come with B-030). Default: a wind that past days
    reached or exceeded one day in four (75th percentile), at least 15 km/h, always as a
    headwind. Alternative: a fixed 15 km/h, or 25 km/h.
