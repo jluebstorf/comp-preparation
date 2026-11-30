@@ -2,7 +2,7 @@
 
 - **Backlog items**: B-040 (new; brings together B-008 hotspots, B-009 danger layer, B-013 fast
   pilots and the route part of B-006)
-- **Status**: Draft (2026-11-30), waiting for the PO's confirmation
+- **Status**: Confirmed by the PO (2026-11-30)
 - **Size**: XL (built in steps, each one useful on its own)
 
 ## Summary (plain language)
@@ -100,3 +100,45 @@ shown next to them, labelled with the number of flights.
   outlandings and low saves; commit height + point of no return + trap warning per route; usable
   fields within 3 km of the end; ridge credit later; order: maps → routes with heights →
   kneeboard map; data access by connecting the PO's Mac (Remote Control).
+- PO, 2026-11-30: spec confirmed - Google Earth first (printable map after, B-038); "fast" =
+  fastest third of the day's finishers; starting thresholds as in AC1-AC5 (changeable in the
+  settings file).
+
+## Findings from the real flights (2026-11-30, before building)
+Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-away queries.
+- **Data**: 667 logs, **547 of them 15 m** (4 competitions, 27 days, 45 class-days with
+  finishers); 496 with a checked altitude, 51 "altitude uncertain". 41 flights are scored in two
+  classes (e.g. "unificata" next to "corsa") and must be counted once.
+- **Results**: 512 finished, 91 did not. Of the flights that did not finish, 57 landed back at
+  Rieti, 8 at another airfield (Terni, Preturo, Foligno, Castiglione, Celano) and **11 in a field
+  or away** - about 3.5 % of all flights land away from home.
+- **Engine**: 54 15 m flights have engine-sensor signals, but most are short noise; 27 signals in
+  20 flights last ≥ 60 s and gain ≥ 50 m (likely a real engine save).
+- **Home landings**: gliders stop 0.6-1.2 km from the RIETI waypoint, so the "1 km from an
+  airfield" rule of AC3 would call many home landings outlandings.
+- **Low saves**: 395 of 547 flights get below 300 m above the terrain directly below them
+  (2,294 times) - this is ridge flying close to the slope, not danger. Measured above the
+  valley floor (lowest ground within 2 km): 46 times in 29 flights - plausible.
+- **Climbs**: 45 % of the detected climbs gain less than 100 m (short turns, ridge bumps);
+  climbs gaining ≥ 200 m: 7,208 (13 per flight, median 2.1 m/s). The busiest squares are
+  around Rieti before the start (one 5 km square: 344 flights).
+- **Glides**: median 7 km, 10 % longer than 35 km (up to 277 km of straight flight along the
+  ridges); 4,390 "glides" end higher than they started (ridge and dolphin flying). Between climbs
+  of ≥ 200 m the hop is median 17 km (10 % longer than 45 km).
+- **Routes look feasible**: hops between climb areas (5 km squares) used by ≥ 5 flights: 192;
+  by ≥ 10: 27; by ≥ 20: 11.
+- **Crossing lines of spec 004**: 0-4 flights crossed each guessed line in the expected
+  direction although 68-443 came into each corridor - confirms the routes must come from the
+  flights.
+
+## Proposed changes (waiting for the PO)
+1. **Low save** = below 300 m above the valley floor (lowest ground within 2 km), more than 3 km
+   from an airfield, followed by a climb of ≥ 200 m (instead of 300 m above the terrain below).
+2. **Landed at home / at an airfield** = flight ends within 2.5 km of an airfield (instead of
+   1 km); a landing at another airfield during a task is shown on the danger map as "landed at
+   airfield", separately from field landings.
+3. **Engine save** (engine signal ≥ 60 s with ≥ 50 m height gain) counts as an outlanding at the
+   place where the engine started.
+4. **Climbs** used for the thermal map and the routes: gain ≥ 200 m; climbs before the pilot's
+   start time are shown as a separate "before the start" layer.
+5. Flights scored in two classes are counted once.
