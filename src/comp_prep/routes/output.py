@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import csv
 import html
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from comp_prep.geo.geometry import bearing_deg
+from comp_prep.geo.geometry import bearing_deg, destination, distance_m
 from comp_prep.geo.safety import SafeLandable
 from comp_prep.routes.flight import AIRFIELD_LANDING, ENGINE_SAVE, LOW_SAVE, OUTLANDING, Event
 from comp_prep.routes.grid import Grid
+from comp_prep.routes.hops import Point
 from comp_prep.routes.maps import Cluster, ThermalSquare, TrafficSquare, danger_group
 from comp_prep.routes.network import Area
 from comp_prep.routes.routeview import Observed, RouteView
@@ -50,6 +52,15 @@ DANGER_STYLE = {
 }
 SHORT_KIND = {OUTLANDING: "outl.", AIRFIELD_LANDING: "airf.", LOW_SAVE: "low"}
 ARROW_ICON = "http://maps.google.com/mapfiles/kml/shapes/arrow.png"  # points north at heading 0
+ARROW_SCALE = 0.6
+ARROW_MERGE_M = 1500.0  # lines ending this close, flown the same way, share one arrow (B-044)
+ARROW_MERGE_DEG = 45.0
+# Area labels are moved off danger symbols (PO screenshot, 2026-11-30): a label stays at the area
+# centre unless a danger symbol is within LABEL_CLEAR_M of it; then it moves up to LABEL_MOVE_M in
+# one of eight directions. Only the point is kept clear: Google Earth writes the text left, right
+# or centred on it, depending on what else is on the screen.
+LABEL_CLEAR_M = 2500.0  # the big danger symbols are about 3 km wide when the whole area shows
+LABEL_MOVE_M = (2000.0, 4000.0)
 LAYER_NAMES = {
     OUTLANDING: "Danger: outlandings (field landings and engine saves)",
     AIRFIELD_LANDING: "Danger: landed at another airfield",
@@ -367,7 +378,24 @@ def area_label(area: Area, outgoing: Sequence[RouteView]) -> str:
     return f"{area.name} → " + " · ".join(parts)
 
 
-def _area_labels(views: Sequence[RouteView], visible: bool, assumptions: str) -> list[str]:
+def _clearance_m(at: Point, dangers: Sequence[Point]) -> float:
+    return min((distance_m(*at, *d) for d in dangers), default=math.inf)
+
+
+def label_position(centre: Point, dangers: Sequence[Point]) -> Point:
+    """The area centre if no danger symbol is near it; else the nearest of 16 nearby spots that
+    is clear, or the clearest of them all."""
+    candidates = [centre] + [destination(*centre, b, r) for r in LABEL_MOVE_M
+                             for b in range(0, 360, 45)]  # fmt: skip
+    for spot in candidates:
+        if _clearance_m(spot, dangers) >= LABEL_CLEAR_M:
+            return spot
+    return max(candidates, key=lambda spot: _clearance_m(spot, dangers))
+
+
+def _area_labels(
+    views: Sequence[RouteView], visible: bool, assumptions: str, dangers: Sequence[Point] = ()
+) -> list[str]:
     starts: dict[int, list[RouteView]] = {}
     areas: dict[int, Area] = {}
     for v in views:
@@ -386,8 +414,9 @@ def _area_labels(views: Sequence[RouteView], visible: bool, assumptions: str) ->
             ends = sorted(v.route.name for v in views if v.route.end.number == number)
             texts = [f"Climb area {area.name}: end of {', '.join(ends)}."]
         style = "route_trap_label" if any(v.trap for v in outgoing) else "route_label"
-        items.append(_point(area.lat_deg, area.lon_deg, area_label(area, outgoing),
-                            " | ".join(texts), style, visible=visible))  # fmt: skip
+        name = area_label(area, outgoing)
+        at = label_position((area.lat_deg, area.lon_deg), dangers)
+        items.append(_point(*at, name, " | ".join(texts), style, visible=visible))
     return items
 
 
@@ -412,7 +441,6 @@ def _route_folders(maps: Maps) -> str:
             f"<description>{desc}</description><styleUrl>#{style}</styleUrl><LineString>"
             "<tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode>"
             f"<coordinates>{coords}</coordinates></LineString></Placemark>",
-            _arrow(r.path, ROUTE_COLOUR if not v.trap else TRAP_COLOUR, busy),
         ]
         (main if busy else more).extend(items)
         if h.pnr_point is not None and not h.pnr_whole_way:
@@ -429,8 +457,12 @@ def _route_folders(maps: Maps) -> str:
                 entry[1].append(role)
     busy_views = [v for v in maps.routes if v.route.flights >= maps.route_map_min]
     quiet_views = [v for v in maps.routes if v.route.flights < maps.route_map_min]
-    main += _area_labels(busy_views, True, maps.assumptions)
-    more += _area_labels(quiet_views, False, maps.assumptions)
+    dangers = [(c.lat_deg, c.lon_deg) for c in maps.clusters]
+    dangers += [(e.lat_deg, e.lon_deg) for e in maps.single_events]
+    main += _arrows(busy_views, True) + _area_labels(busy_views, True, maps.assumptions, dangers)
+    more += _arrows(quiet_views, False) + _area_labels(
+        quiet_views, False, maps.assumptions, dangers
+    )
     field_items = []
     for f, names in fields.values():
         colour = f.colour if f.colour in FIELD_COLOURS else "checked"
@@ -449,14 +481,43 @@ def _route_folders(maps: Maps) -> str:
     )  # fmt: skip
 
 
+def end_heading_deg(path: Sequence[Point]) -> float:
+    """The way a line is flown: from its start to its end. The median path wobbles inside the
+    end area, so its last legs can point backwards (R8 on the real data)."""
+    if len(path) < 2:
+        return 0.0
+    return bearing_deg(*path[0], *path[-1])
+
+
+def _arrows(views: Sequence[RouteView], visible: bool) -> list[str]:
+    """One arrow at each line's end, except where lines end within ``ARROW_MERGE_M`` of an arrow
+    already drawn and flown the same way (within ``ARROW_MERGE_DEG``): they share it. Trap
+    arrows are drawn first and never share a plain arrow."""
+    drawn: list[tuple[Point, float, bool]] = []
+    items = []
+    for v in sorted(views, key=lambda v: (not v.trap, -v.route.flights, v.route.number)):
+        path = v.route.path
+        heading = end_heading_deg(path)
+        if any(
+            trap == v.trap
+            and distance_m(*end, *path[-1]) <= ARROW_MERGE_M
+            and abs((h - heading + 180.0) % 360.0 - 180.0) <= ARROW_MERGE_DEG
+            for end, h, trap in drawn
+        ):
+            continue
+        drawn.append((path[-1], heading, v.trap))
+        items.append(_arrow(path, TRAP_COLOUR if v.trap else ROUTE_COLOUR, visible))
+    return items
+
+
 def _arrow(path: Sequence[tuple[float, float]], colour: str, visible: bool) -> str:
     """An arrow at the route's end, pointing the way it is flown (the commit height is for the
     start)."""
-    heading = bearing_deg(*path[-2], *path[-1]) if len(path) > 1 else 0.0
+    heading = end_heading_deg(path)
     lat, lon = path[-1]
     return (
         f"<Placemark><visibility>{int(visible)}</visibility><Style><IconStyle><color>{colour}"
-        f"</color><scale>0.8</scale><heading>{heading:.0f}</heading><Icon><href>{ARROW_ICON}"
+        f"</color><scale>{ARROW_SCALE}</scale><heading>{heading:.0f}</heading><Icon><href>{ARROW_ICON}"
         "</href></Icon></IconStyle></Style>"
         f"<Point><coordinates>{lon:.6f},{lat:.6f},0</coordinates></Point></Placemark>"
     )

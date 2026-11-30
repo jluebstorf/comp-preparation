@@ -588,3 +588,81 @@ def test_busy_and_quiet_routes_from_one_area_get_separate_labels_in_their_own_la
     assert f"<name>{quiet_label}</name><visibility>0</visibility>" in hidden
     assert "T3" not in re.findall(r"<name>(T1[^<]*)</name>", shown)[0]
     assert "T2" not in re.findall(r"<name>(T1[^<]*)</name>", hidden)[0]
+
+
+# --- B-044 tidy-up (PO screenshot): shared arrows, labels off danger symbols ---------------------
+
+
+def test_lines_ending_together_the_same_way_share_one_arrow_but_a_trap_keeps_its_own() -> None:
+    from comp_prep.routes.output import _arrows
+
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)])
+    v = route_view(route, _heights(list(route.path), [_field("T", _east(2_000, B))]),
+                   _routes_settings())  # fmt: skip
+    twin = dataclasses.replace(v, route=dataclasses.replace(route, number=2))
+    back = dataclasses.replace(v, route=dataclasses.replace(route, number=3,
+                                                            path=route.path[::-1]))  # fmt: skip
+    trap = dataclasses.replace(twin, trap_reasons=("no usable field at the end",))
+
+    assert len(_arrows([v, twin], True)) == 1
+    assert len(_arrows([v, back], True)) == 2  # the other way: its own arrow at the other end
+    arrows = _arrows([v, trap], True)
+    assert len(arrows) == 2 and any("ff0045ff" in a for a in arrows)
+
+
+def test_area_label_stays_at_the_centre_unless_a_danger_symbol_is_near_it() -> None:
+    from comp_prep.routes.output import LABEL_CLEAR_M, label_position
+
+    assert label_position(A, []) == A
+    assert label_position(A, [_north(3_000)]) == A
+    near = [_north(1_000)]
+
+    moved = label_position(A, near)
+
+    assert distance_m(*moved, *A) <= 4_000.0 + 1.0
+    assert distance_m(*moved, *near[0]) >= LABEL_CLEAR_M
+
+
+def test_kml_area_label_is_moved_off_a_danger_cluster(tmp_path: Path) -> None:
+    from comp_prep.routes.maps import Cluster
+    from comp_prep.routes.output import Maps, write_kml
+
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)])
+    v = route_view(route, _heights(list(route.path), [_field("T", _east(2_000, B))]),
+                   _routes_settings())  # fmt: skip
+    event = Event(OUTLANDING, DAY, A[0], A[1], "field")
+    maps = Maps(traffic=[], thermals=[], thermals_before_start=[],
+                clusters=[Cluster(OUTLANDING, A[0], A[1], (event, event))], single_events=[],
+                routes=[v], route_map_min=5)  # fmt: skip
+
+    write_kml(maps, Grid.from_settings(_routes_settings()), tmp_path / "r.kml", traffic_min=30,
+              thermal_min=5)  # fmt: skip
+
+    kml = (tmp_path / "r.kml").read_text(encoding="utf-8")
+    start = kml.index("<name>T1 → T2")
+    lon, lat = map(float, re.search(r"<coordinates>([^,]+),([^,]+),0", kml[start:]).groups())  # type: ignore[union-attr]
+    assert distance_m(lat, lon, *A) >= 1_000.0
+
+
+def test_arrow_points_from_the_lines_start_to_its_end_not_along_its_last_wobble() -> None:
+    from comp_prep.routes.output import end_heading_deg
+
+    path = [_east(1_000 * i) for i in range(20)] + [_north(300, _east(18_500))]  # last leg: back
+
+    assert 80 <= end_heading_deg(path) <= 100
+
+
+def test_lines_ending_at_one_spot_from_clearly_different_directions_keep_their_own_arrows() -> None:
+    from comp_prep.routes.output import _arrows
+
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)])  # flown west -> east
+    v = route_view(route, _heights(list(route.path), [_field("T", _east(2_000, B))]),
+                   _routes_settings())  # fmt: skip
+
+    def arriving_from(bearing: float, number: int):  # type: ignore[no-untyped-def]
+        start = destination(*B, bearing, 15_000)
+        return dataclasses.replace(v, route=dataclasses.replace(route, number=number,
+                                                                path=(start, B)))  # fmt: skip
+
+    assert len(_arrows([v, arriving_from(0.0, 2)], True)) == 2  # from the north: 90° off
+    assert len(_arrows([v, arriving_from(250.0, 3)], True)) == 1  # 20° off the same way

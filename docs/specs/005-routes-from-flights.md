@@ -225,3 +225,10 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
   the arrow at each line's end still shows the direction. Busy and quieter routes keep their own
   layers, each with its own area labels. Clicking a line or a label shows the full route text.
 - Merging true twins stays possible later if the map is still too busy.
+- Tidy-up after the PO's screenshot (2026-11-30): arrows are smaller and point from the line's
+  start to its end (the median path wobbles inside the end area, so its last leg could point
+  backwards); lines that end within 1.5 km of each other, flown within 45° the same way, share
+  one arrow (a trap arrow never shares a plain one). An area label moves up to 4 km off its
+  centre when a danger symbol lies within 2.5 km of it. Only the point is kept clear: Google
+  Earth writes the text left, right or centred, depending on the screen, so text can still
+  cross a symbol.
