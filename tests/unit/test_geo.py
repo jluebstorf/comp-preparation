@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import http.client
+import urllib.request
 from pathlib import Path
 
 import duckdb
@@ -30,6 +32,7 @@ from comp_prep.geo.checked_list import (
     write_checked_list,
 )
 from comp_prep.geo.checks import (
+    BLOCKING,
     DUPLICATE,
     ELEVATION,
     IMPOSSIBLE,
@@ -44,7 +47,14 @@ from comp_prep.geo.geometry import distance_m
 from comp_prep.geo.openair import OpenAirError, parse_level, parse_openair
 from comp_prep.geo.run import GeoInputError, find_inputs, run_geo
 from comp_prep.geo.safety import StaleDatabaseError, landables_for_safety
-from comp_prep.geo.terrain import TILE_HOST, Terrain, TerrainError, fetch_https, read_tile
+from comp_prep.geo.terrain import (
+    TILE_HOST,
+    TILE_LIST,
+    Terrain,
+    TerrainError,
+    fetch_https,
+    read_tile,
+)
 
 # --- AC1: terrain --------------------------------------------------------------------------
 
@@ -562,3 +572,169 @@ def test_arc_by_angles_runs_the_chosen_way_round() -> None:
     assert all(distance_m(42.5, 12.5, lat, lon) == pytest.approx(1852, abs=2) for lat, lon in arc)
     assert arc[0][1] > 12.5 and arc[-1][0] > 42.5
     assert len(arc) == 46
+
+
+# --- Review round 1: every blocking rule proven end to end; failure handling --------------
+
+SEA_FIELD = '"SEAFIELD",SEA,,4230.000N,01130.000E,0m,3,90,300m,,'  # tile N42 E011: not listed
+EAST_FIELD = '"EASTFIELD",EAST,,4230.000N,01330.000E,400m,3,90,300m,,'  # tile N42 E013: broken
+FAR_FIELD = '"FARFIELD",FAR,,4030.000N,01530.000E,400m,3,90,300m,,'  # ~300 km from Rieti
+
+
+def _write_cup(inbox: Path, *lines: str) -> None:
+    (inbox / "cim-2026" / "downloads" / "TP.cup").write_text(cup(*lines), encoding="utf-8")
+
+
+def _safe_names(tmp_path: Path) -> list[str]:
+    db, checked = tmp_path / "data/geo/geo.duckdb", tmp_path / "landables" / "checked.csv"
+    return [s.name for s in landables_for_safety(db, checked)]
+
+
+def test_blocking_findings_are_exactly_the_agreed_three() -> None:
+    assert frozenset({IMPOSSIBLE, DUPLICATE, NO_TERRAIN}) == BLOCKING
+
+
+def test_checked_fields_at_sea_far_away_or_without_terrain_are_never_used(
+    tmp_path: Path, inbox: Path
+) -> None:
+    _write_cup(inbox, HOME, SEA_FIELD, EAST_FIELD, FAR_FIELD)
+    host = FakeHost(
+        {(42, 12): tile_bytes(42, 12)}, broken={"Copernicus_DSM_COG_10_N42_00_E013_00_DEM"}
+    )
+    _run(tmp_path, inbox, host)
+    for name in ("HOME", "SEAFIELD", "EASTFIELD", "FARFIELD"):
+        _set_checked(tmp_path / "landables" / "checked.csv", name)
+    _run(tmp_path, inbox, host)
+
+    assert _safe_names(tmp_path) == ["HOME"]
+
+
+def test_field_to_be_checked_again_is_never_used(tmp_path: Path, inbox: Path) -> None:
+    _write_cup(inbox, HOME)
+    _run(tmp_path, inbox, _host())
+    _set_checked(tmp_path / "landables" / "checked.csv", "HOME")
+    _run(tmp_path, inbox, _host())
+    assert _safe_names(tmp_path) == ["HOME"]
+
+    _write_cup(inbox, HOME.replace("4225.782N", "4226.000N"))  # organisers move it ~400 m
+    _run(tmp_path, inbox, _host())
+
+    assert _safe_names(tmp_path) == []
+    assert ",re-check," in (tmp_path / "landables" / "checked.csv").read_text("utf-8-sig")
+
+
+def test_position_beyond_the_confirmed_250_km_is_impossible(tmp_path: Path) -> None:
+    terrain = _terrain(tmp_path, FakeHost({}), [])
+    (point,) = check_points(parse_cup(cup(FAR_FIELD)).waypoints, terrain)
+    assert point.findings[0].kind == IMPOSSIBLE
+    assert "limit 250 km" in point.findings[0].reason
+
+
+def test_unclosed_quote_is_reported_instead_of_swallowing_the_next_line() -> None:
+    broken = '"A",A,,4230.000N,01230.000E,400m,3,90,300m,,"short'
+    result = parse_cup(cup(broken, FIELD, TP, '"BAD",BAD,,9999.000N,01230.000E,1m,3,,,,'))
+
+    # The quote opened on line 2 closes at the start of line 3: FIELD is lost, and reported.
+    assert [w.name for w in result.waypoints] == ["001TP"]
+    assert result.problems[0] == (2, "unclosed quote joins lines 2-3; none of them was read")
+    assert result.problems[1][0] == 5
+
+
+def test_reported_line_numbers_are_file_lines() -> None:
+    multi = '"M",M,,4230.000N,01230.000E,400m,3,90,300m,,"two\nlines"'
+    result = parse_cup(cup(multi, '"BAD",BAD,,9999.000N,01230.000E,1m,3,,,,', FIELD))
+    assert result.problems[0][0] == 2
+    assert result.problems[1][0] == 4 and "lat" in result.problems[1][1]
+    assert [w.name for w in result.waypoints] == ["FIELD"]
+
+
+def test_line_with_more_columns_than_the_header_is_refused() -> None:
+    result = parse_cup(cup(FIELD + ",extra,columns"))
+    assert result.waypoints == [] and "columns" in result.problems[0][1]
+
+
+def test_checked_list_errors_name_the_file_line_after_a_multiline_note() -> None:
+    text = render(merge([], _landables(HOME, FIELD)).entries)
+    text = text.replace(",no,,,\nFIELD", ',no,,"line one\nline two",\nFIELD', 1)
+    text = text.replace("FIELD,FIELD,outlanding field,42.500000", "FIELD,FIELD,x,north")
+    with pytest.raises(CheckedListError, match="line 4"):
+        parse_checked_list(text)
+
+
+def test_empty_checked_list_file_stops_the_run(tmp_path: Path) -> None:
+    path = tmp_path / "checked.csv"
+    path.write_text("")
+    with pytest.raises(CheckedListError, match="empty"):
+        read_checked_list(path)
+
+
+def test_damaged_tile_is_reported_as_failed_and_not_kept(tmp_path: Path) -> None:
+    data = bytearray(tile_bytes(42, 12, ramp(42), compression="zlib"))
+    data[-400:-200] = b"\x00" * 200  # damage the image data, keep the header
+    host = FakeHost({(42, 12): bytes(data)})
+    terrain = Terrain(tmp_path / "t")
+    load = terrain.prepare([(42, 12)], offline=False, fetch=host, pause_s=0)
+
+    assert "Copernicus_DSM_COG_10_N42_00_E012_00_DEM" in load.failed
+    assert terrain.height_m(42.5, 12.5) is None
+    assert sorted(p.name for p in (tmp_path / "t").iterdir()) == ["tileList.txt"]
+
+
+def test_damaged_tile_list_makes_tiles_failed_never_sea(tmp_path: Path) -> None:
+    folder = tmp_path / "t"
+    Terrain(folder).prepare([(42, 12)], offline=False, fetch=_host(), pause_s=0)
+    listing = folder / "tileList.txt"
+    listing.write_text(listing.read_text().splitlines()[0] + "\n")  # truncated
+
+    terrain = Terrain(folder)
+    load = terrain.prepare([(42, 13)], offline=True, fetch=failing_fetch)
+
+    assert load.sea == [] and "damaged" in load.list_problem
+    assert terrain.height_m(42.5, 13.5) is None
+
+
+def test_tile_list_that_cannot_be_downloaded_says_why(tmp_path: Path) -> None:
+    def offline_host(url: str, max_bytes: int) -> bytes:
+        raise OSError("proxy refused")
+
+    load = Terrain(tmp_path / "t").prepare([(42, 12)], offline=False, fetch=offline_host)
+    assert "proxy refused" in load.list_problem
+    assert load.failed and not load.sea
+
+
+class _Response:
+    def __init__(self, url: str, body: bytes = b"data") -> None:
+        self.url, self.body = url, body
+
+    def __enter__(self) -> _Response:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def geturl(self) -> str:
+        return self.url
+
+    def read(self, n: int) -> bytes:
+        return self.body[:n]
+
+
+def test_redirect_away_from_the_copernicus_host_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda *a, **k: _Response("https://evil.example/x.tif")
+    )
+    with pytest.raises(ValueError, match="redirected"):
+        fetch_https(f"{TILE_HOST}/{TILE_LIST}", 1000)
+
+
+def test_broken_off_download_is_a_failed_download_not_a_crash(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(*args: object, **kwargs: object) -> _Response:
+        raise http.client.IncompleteRead(b"partial")
+
+    monkeypatch.setattr(urllib.request, "urlopen", broken)
+    with pytest.raises(OSError, match="IncompleteRead"):
+        fetch_https(f"{TILE_HOST}/{TILE_LIST}", 1000)

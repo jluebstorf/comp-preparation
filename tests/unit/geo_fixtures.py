@@ -20,6 +20,7 @@ def tile_bytes(
     heights: npt.NDArray[np.float32] | None = None,
     *,
     corner: tuple[float, float] | None = None,
+    compression: str | None = None,
 ) -> bytes:
     """A GeoTIFF in the Copernicus layout (pixel-is-point, row 0 at the northern edge)."""
     if heights is None:
@@ -31,6 +32,7 @@ def tile_bytes(
     tifffile.imwrite(
         buffer,
         heights,
+        compression=compression,
         extratags=[
             (33550, "d", 3, (step, step, 0.0), False),
             (33922, "d", 6, (0.0, 0.0, 0.0, lon0, lat0, 0.0), False),

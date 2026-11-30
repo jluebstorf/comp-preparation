@@ -28,7 +28,9 @@ rule that a field is used for safety only after the PO has checked it.
   `checked = yes`, no blocking finding (impossible position, duplicate, unknown terrain height)
   and a known terrain height; it refuses to answer when the checked list changed after the last
   `comp-prep geo` run.
-- A guardrail test proves no other code reads the waypoint table or the checked list.
+- A guardrail test proves no other code reads the landable fields another way: not the waypoint
+  table (any SQL spelling), not the organisers' .cup reader or the `landable` flag outside the
+  `geo` package, and not the checked list. (Widened in review round 1, before this ADR shipped.)
 
 ## Decision
 - Terrain: Copernicus GLO-30 for a box around all landable fields plus 20 km (PO, option A),
@@ -39,7 +41,8 @@ rule that a field is used for safety only after the PO has checked it.
   tracked in git; organiser moves > 100 m or elevation changes > 20 m reset a field to `re-check`
   (PO).
 - Enforcement: `tests/guardrails/test_landables_only_via_safety_function.py`. Changing it needs a
-  new ADR.
+  new ADR. Later features that need turnpoints from the .cup get a turnpoint-only function in the
+  `geo` package; they never filter landable fields themselves.
 
 ## Consequences
 - Later features get landable fields only through `landables_for_safety` and must show its

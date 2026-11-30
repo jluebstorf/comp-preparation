@@ -192,6 +192,8 @@ Excel). Every field starts as `checked = no`. After you have checked a field you
 `comp-prep geo` again. Only fields marked `yes` without a blocking finding (impossible position,
 duplicate, unknown terrain height) are ever used for safety heights. If the organisers later move
 a field by more than 100 m or change its elevation by more than 20 m, it goes back to `re-check`.
+Write corrections (e.g. "real elevation 120 m") in `notes`; do not change the position or
+elevation columns, or the field goes back to `re-check` on the next run.
 
 Terrain: Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.

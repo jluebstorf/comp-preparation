@@ -96,6 +96,8 @@ def summary_lines(
         f"  Terrain tiles: {len(terrain.loaded)} loaded ({len(terrain.downloaded)} downloaded "
         f"now), {len(terrain.sea)} open sea, {len(terrain.failed)} FAILED"
     )
+    if terrain.list_problem:
+        lines.append(f"    tile list: {terrain.list_problem}")
     lines += [f"    - {name}: {reason}" for name, reason in sorted(terrain.failed.items())]
     lines.append(
         f"  Airspace ({airspace_name}): {len(airspace.zones)} zones loaded, "

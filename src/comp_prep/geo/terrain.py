@@ -13,9 +13,12 @@ the European Union and ESA; all rights reserved.
 
 from __future__ import annotations
 
+import http.client
 import math
 import time
+import urllib.error
 import urllib.request
+import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -32,6 +35,8 @@ MAX_LIST_BYTES = 5_000_000
 DOWNLOAD_PAUSE_S = 1.0
 TIMEOUT_S = 120
 _CACHE_TILES = 4
+MAX_TILE_PIXELS = 3601 * 3601
+_LIST_HEADER = "# comp-prep tile list, entries: "
 ATTRIBUTION = (
     "Terrain: Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH "
     "2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved."
@@ -65,8 +70,14 @@ def fetch_https(url: str, max_bytes: int) -> bytes:
         raise ValueError(f"refusing to download from outside {TILE_HOST}")
     # S310: the scheme and host are checked above (fixed https host only).
     request = urllib.request.Request(url, headers={"User-Agent": "comp-prep terrain loader"})  # noqa: S310
-    with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310
-        data: bytes = response.read(max_bytes + 1)
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:  # noqa: S310
+            if not str(response.geturl()).startswith(TILE_HOST + "/"):
+                raise ValueError(f"redirected away from {TILE_HOST}; refused")
+            data: bytes = response.read(max_bytes + 1)
+    except (http.client.HTTPException, urllib.error.URLError) as error:
+        # IncompleteRead and friends are not OSErrors; report them as a failed download.
+        raise OSError(f"{type(error).__name__}: {error}") from None
     if len(data) > max_bytes:
         raise ValueError(f"download larger than {max_bytes} bytes")
     return data
@@ -87,10 +98,12 @@ class TerrainLoad:
     sea: list[str] = field(default_factory=list)
     failed: dict[str, str] = field(default_factory=dict)  # tile name → reason
     downloaded: list[str] = field(default_factory=list)
+    list_problem: str = ""  # why the Copernicus tile list could not be used, if it could not
 
 
 def read_tile(path: Path, lat_floor: int, lon_floor: int) -> _Tile:
     """Read one tile and check that it really covers its 1° square."""
+    label = tile_name(lat_floor, lon_floor)
     try:
         with tifffile.TiffFile(path) as tif:
             page = tif.pages[0]
@@ -99,15 +112,18 @@ def read_tile(path: Path, lat_floor: int, lon_floor: int) -> _Tile:
             tie = page.tags.get("ModelTiepointTag")
             keys = page.tags.get("GeoKeyDirectoryTag")
             if scale is None or tie is None or keys is None:
-                raise TerrainError(f"{path.name} has no geographic position tags")
+                raise TerrainError(f"{label} has no geographic position tags")
+            if not 0 < math.prod(page.shape) <= MAX_TILE_PIXELS:
+                raise TerrainError(f"{label} has an unexpected size {page.shape}")
             heights = np.asarray(page.asarray(), dtype=np.float32)
             key_values = [int(v) for v in keys.value]
             step_lon, step_lat = float(scale.value[0]), float(scale.value[1])
             corner_lon, corner_lat = float(tie.value[3]), float(tie.value[4])
-    except (OSError, ValueError, KeyError, IndexError) as error:
-        if isinstance(error, TerrainError):
-            raise
-        raise TerrainError(f"{path.name} cannot be read as an elevation raster ({error})") from None
+    except TerrainError:
+        raise
+    except (OSError, ValueError, KeyError, IndexError, RuntimeError, zlib.error) as error:
+        # RuntimeError: imagecodecs decoder errors (e.g. DeflateError on a damaged tile).
+        raise TerrainError(f"{label} cannot be read as an elevation raster ({error})") from None
     pixel_is_point = _geokey(key_values, 1025) == 2
     half_lon, half_lat = (0.0, 0.0) if pixel_is_point else (step_lon / 2, step_lat / 2)
     rows, cols = heights.shape
@@ -119,10 +135,10 @@ def read_tile(path: Path, lat_floor: int, lon_floor: int) -> _Tile:
         or abs(covers_lat - 1) > 2 * step_lat
         or abs(covers_lon - 1) > 2 * step_lon
     ):
-        raise TerrainError(f"{path.name} does not cover {tile_name(lat_floor, lon_floor)}")
+        raise TerrainError(f"{label} file does not cover its square")
     finite = heights[np.isfinite(heights)]
     if finite.size < heights.size or (finite.size and (finite.min() < -500 or finite.max() > 9000)):
-        raise TerrainError(f"{path.name} has missing or impossible heights")
+        raise TerrainError(f"{label} has missing or impossible heights")
     return _Tile(heights, corner_lat - half_lat, corner_lon + half_lon, step_lat, step_lon)
 
 
@@ -156,7 +172,8 @@ class Terrain:
         """Make sure the tiles are on disk (downloading missing ones unless offline)."""
         self.folder.mkdir(parents=True, exist_ok=True)
         load = TerrainLoad()
-        existing = self._tile_list(offline=offline, fetch=fetch)
+        existing, list_problem = self._tile_list(offline=offline, fetch=fetch)
+        load.list_problem = list_problem
         first_download = True
         for lat, lon in sorted(set(tiles)):
             name = tile_name(lat, lon)
@@ -170,7 +187,7 @@ class Terrain:
                     load.failed[name] = "not downloaded yet (offline run)"
                     continue
                 if existing is None:
-                    load.failed[name] = "tile list could not be loaded"
+                    load.failed[name] = "tile list could not be loaded (see above)"
                     continue
                 if not first_download:
                     time.sleep(pause_s)
@@ -190,31 +207,39 @@ class Terrain:
             load.loaded.append(name)
         return load
 
-    def _tile_list(self, *, offline: bool, fetch: Fetch) -> set[str] | None:
+    def _tile_list(self, *, offline: bool, fetch: Fetch) -> tuple[set[str] | None, str]:
+        """The set of existing tiles, or None with the reason. A damaged list is never trusted:
+        a tile missing from it would be taken for open sea at 0 m."""
         path = self.folder / TILE_LIST
-        if not path.exists() and not offline:
+        if not path.exists():
+            if offline:
+                return None, "tile list not downloaded yet (offline run)"
             try:
                 data = fetch(f"{TILE_HOST}/{TILE_LIST}", MAX_LIST_BYTES)
-            except (OSError, ValueError):
-                return None
+            except (OSError, ValueError) as error:
+                return None, f"tile list could not be downloaded ({error})"
             names = data.decode("ascii", errors="replace").split()
-            if not names or not all(n.startswith("Copernicus_DSM_COG_10_") for n in names):
-                return None
-            path.write_text("\n".join(names) + "\n", encoding="ascii")
-        if not path.exists():
-            return None
-        return set(path.read_text(encoding="ascii").split())
+            if not _valid_names(names):
+                return None, "the downloaded tile list does not look like the Copernicus list"
+            tmp = path.with_suffix(".part")
+            tmp.write_text(
+                _LIST_HEADER + f"{len(names)}\n" + "\n".join(names) + "\n", encoding="ascii"
+            )
+            tmp.replace(path)
+        lines = path.read_text(encoding="ascii", errors="replace").splitlines()
+        names = lines[1:]
+        if not lines or lines[0] != f"{_LIST_HEADER}{len(names)}" or not _valid_names(names):
+            return None, f"{path} is damaged; delete it and run again with network access"
+        return set(names), ""
 
     def _download(self, name: str, path: Path, fetch: Fetch) -> None:
-        data = fetch(f"{TILE_HOST}/{name}/{name}.tif", MAX_TILE_BYTES)
         part = path.with_suffix(".part")
-        part.write_bytes(data)
         try:
+            part.write_bytes(fetch(f"{TILE_HOST}/{name}/{name}.tif", MAX_TILE_BYTES))
             read_tile(part, *_floors(name))
-        except TerrainError:
-            part.unlink()
-            raise
-        part.replace(path)
+            part.replace(path)
+        finally:
+            part.unlink(missing_ok=True)
 
     def is_sea(self, lat: float, lon: float) -> bool | None:
         """True on open sea, False on land, None when unknown."""
@@ -258,6 +283,12 @@ class Terrain:
                 self._cache.popitem(last=False)
         self._cache.move_to_end(key)
         return tile
+
+
+def _valid_names(names: list[str]) -> bool:
+    return bool(names) and all(
+        n.startswith("Copernicus_DSM_COG_10_") and n.endswith("_DEM") for n in names
+    )
 
 
 def _window(tile: _Tile, lat: float, lon: float) -> npt.NDArray[np.float32]:

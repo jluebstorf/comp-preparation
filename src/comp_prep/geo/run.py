@@ -28,7 +28,7 @@ from comp_prep.geo.openair import OpenAirError, read_openair
 from comp_prep.geo.report import summary_lines, write_suspicious
 from comp_prep.geo.safety import file_sha256
 from comp_prep.geo.store import Source, write_geo
-from comp_prep.geo.terrain import Fetch, Terrain, fetch_https, tiles_for_box
+from comp_prep.geo.terrain import Fetch, Terrain, TerrainError, fetch_https, tiles_for_box
 
 TERRAIN_MARGIN_M = 20_000.0
 _YEAR = re.compile(r"(20\d\d)")
@@ -125,8 +125,15 @@ def run_geo(
 
     landables = [w for w in waypoints.waypoints if w.landable]
     terrain = Terrain(terrain_dir)
-    load = terrain.prepare(terrain_tiles(landables), offline=offline, fetch=fetch)
-    points = check_points(waypoints.waypoints, terrain)
+    try:
+        load = terrain.prepare(terrain_tiles(landables), offline=offline, fetch=fetch)
+        points = check_points(waypoints.waypoints, terrain)
+    except (OSError, TerrainError) as error:
+        print(
+            f"Terrain could not be prepared ({error}); nothing was written. Check free disk "
+            f"space and that {terrain_dir} is not changed by another program, then run again."
+        )
+        return 2
     merged = merge(existing, landables)
     try:
         changed = write_checked_list(checked_path, merged.entries)

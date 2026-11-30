@@ -16,7 +16,9 @@ from comp_prep.geo.terrain import Terrain
 # Rieti airfield (LIQN), from the organisers' finish point.
 RIETI_LAT = 42 + 25.782 / 60
 RIETI_LON = 12 + 50.934 / 60
-MAX_DISTANCE_FROM_RIETI_M = 500_000.0
+# Confirmed by the PO (spec 003): 250 km. The organisers' area reaches ~390 km, so real points in
+# the far south are flagged (and blocked) until the PO decides on 500 km (spec 003, open question).
+MAX_DISTANCE_FROM_RIETI_M = 250_000.0
 DUPLICATE_DISTANCE_M = 200.0
 ELEVATION_TOLERANCE_M = 50.0
 
@@ -71,7 +73,11 @@ def check_points(waypoints: list[Waypoint], terrain: Terrain) -> list[CheckedPoi
         far_m = distance_m(RIETI_LAT, RIETI_LON, wp.lat_deg, wp.lon_deg)
         if far_m > MAX_DISTANCE_FROM_RIETI_M:
             findings[i].append(
-                Finding(IMPOSSIBLE, f"{far_m / 1000:.0f} km from Rieti (limit 500 km)")
+                Finding(
+                    IMPOSSIBLE,
+                    f"{far_m / 1000:.0f} km from Rieti "
+                    f"(limit {MAX_DISTANCE_FROM_RIETI_M / 1000:.0f} km)",
+                )
             )
             heights[i] = None
             continue
