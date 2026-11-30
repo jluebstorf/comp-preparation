@@ -112,12 +112,15 @@ def read_cup(path: Path) -> CupFile:
 
 def _records(text: str) -> list[tuple[int, int, list[str]]]:
     """CSV records with the file lines they start and end on (a quote can span lines)."""
-    reader = csv.reader(io.StringIO(text))
+    reader = csv.reader(io.StringIO(text, newline=""))
     records = []
     start = 1
-    for row in reader:
-        records.append((start, reader.line_num, row))
-        start = reader.line_num + 1
+    try:
+        for row in reader:
+            records.append((start, reader.line_num, row))
+            start = reader.line_num + 1
+    except csv.Error as error:
+        raise CupError(f"line {reader.line_num}: {error}") from None
     return records
 
 

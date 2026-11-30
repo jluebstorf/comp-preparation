@@ -34,6 +34,7 @@ from comp_prep.geo.checked_list import (
 from comp_prep.geo.checks import (
     BLOCKING,
     DUPLICATE,
+    DUPLICATE_RESOLVED,
     ELEVATION,
     IMPOSSIBLE,
     MISSING,
@@ -489,13 +490,12 @@ def test_only_checked_fields_without_blocking_findings_are_used_for_safety(
     checked = tmp_path / "landables" / "checked.csv"
     _run(tmp_path, inbox, _host())
     assert landables_for_safety(tmp_path / "data/geo/geo.duckdb", checked) == []
-    for name in ("HOME", "FIELD"):  # FIELD has a duplicate: never used, even when checked
-        _set_checked(checked, name)
+    _set_checked(checked, "HOME")
     _run(tmp_path, inbox, _host())
 
     safe = landables_for_safety(tmp_path / "data/geo/geo.duckdb", checked)
 
-    assert [s.name for s in safe] == ["HOME"]
+    assert [s.name for s in safe] == ["HOME"]  # FIELD and FIELD TWIN are not checked
     assert safe[0].terrain_m == pytest.approx(400.0)
 
 
@@ -738,3 +738,75 @@ def test_broken_off_download_is_a_failed_download_not_a_crash(
     monkeypatch.setattr(urllib.request, "urlopen", broken)
     with pytest.raises(OSError, match="IncompleteRead"):
         fetch_https(f"{TILE_HOST}/{TILE_LIST}", 1000)
+
+
+# --- PO decision 2026-11-30: a duplicate pair may be used through the one checked entry -------
+
+TWIN = '"FIELD TWIN",FT,,4230.050N,01230.000E,710.0m,3,90,300.0m,,'  # 93 m away, +10 m
+
+
+def _check_and_run(tmp_path: Path, inbox: Path, *names: str) -> list[str]:
+    _run(tmp_path, inbox, _host())
+    for name in names:
+        _set_checked(tmp_path / "landables" / "checked.csv", name)
+    _run(tmp_path, inbox, _host())
+    return _safe_names(tmp_path)
+
+
+def test_the_one_checked_entry_of_a_duplicate_pair_is_used_and_its_twin_is_not(
+    tmp_path: Path, inbox: Path
+) -> None:
+    _write_cup(inbox, FIELD, TWIN)
+    assert _check_and_run(tmp_path, inbox, "FIELD") == ["FIELD"]
+    with duckdb.connect(str(tmp_path / "data/geo/geo.duckdb"), read_only=True) as con:
+        kinds = dict(con.execute("SELECT name, finding_kinds FROM waypoints").fetchall())
+    assert DUPLICATE_RESOLVED in kinds["FIELD"] and DUPLICATE in kinds["FIELD TWIN"]
+
+
+def test_duplicate_pair_with_both_entries_checked_is_not_used(tmp_path: Path, inbox: Path) -> None:
+    _write_cup(inbox, FIELD, TWIN)
+    assert _check_and_run(tmp_path, inbox, "FIELD", "FIELD TWIN") == []
+    page = (tmp_path / "data/geo/suspicious-fields.csv").read_text("utf-8-sig")
+    assert "set one back to no" in page
+
+
+def test_duplicate_pair_that_disagrees_on_elevation_is_not_used(
+    tmp_path: Path, inbox: Path
+) -> None:
+    _write_cup(inbox, FIELD, TWIN.replace("710.0m", "730.0m"))  # 30 m apart in elevation
+    assert _check_and_run(tmp_path, inbox, "FIELD") == []
+
+
+def test_same_name_far_apart_is_not_the_same_place(tmp_path: Path, inbox: Path) -> None:
+    namesake = '"field",F3,,4235.000N,01235.000E,700.0m,3,90,300.0m,,'  # ~11 km away
+    _write_cup(inbox, FIELD, namesake)
+    assert _check_and_run(tmp_path, inbox, "FIELD") == []
+
+
+def test_same_name_and_code_twice_is_never_used(tmp_path: Path, inbox: Path) -> None:
+    _write_cup(inbox, FIELD, FIELD.replace("700.0m", "705.0m"))
+    assert _check_and_run(tmp_path, inbox, "FIELD") == []
+
+
+# --- PO report 2026-11-30: "set to yes in Numbers, ran again, back to no" ------------------
+
+
+def test_checked_list_with_old_mac_line_endings_is_read() -> None:
+    text = render(merge([], _landables(HOME, FIELD)).entries).replace(",no,,,", ",yes,,,", 1)
+    (home, field) = parse_checked_list(text.replace("\n", "\r"))
+    assert (home.checked, field.checked) == ("yes", "no")
+
+
+def test_run_says_which_checked_list_it_read_and_warns_about_lost_checks(
+    tmp_path: Path, inbox: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    checked = tmp_path / "landables" / "checked.csv"
+    _run(tmp_path, inbox, _host())
+    assert f"{checked.resolve()} (created new)" in capsys.readouterr().out
+    text = checked.read_text("utf-8-sig").replace("HOME,HOME,", "HOME,H0ME,")  # code changed
+    checked.write_text(text.replace(",no,,,", ",yes,2026-11-30,ok,", 1), encoding="utf-8")
+
+    _run(tmp_path, inbox, _host())
+
+    out = capsys.readouterr().out
+    assert "WARNING: 1 field(s) you marked yes" in out and "HOME" in out

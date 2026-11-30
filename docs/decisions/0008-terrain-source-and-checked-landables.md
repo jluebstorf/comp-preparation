@@ -49,5 +49,6 @@ rule that a field is used for safety only after the PO has checked it.
   `warnings` (e.g. "VERY SHORT") next to any number they produce.
 - Terrain heights include trees and buildings; terrain clearance in B-006 must state that.
 - Every map or export showing terrain carries the Copernicus attribution (README, page footers).
-- Duplicates block both entries; how the PO can pick the right one of a pair is an open question
-  in spec 003.
+- Duplicates block both entries, unless the PO checked exactly one entry of a pair that describes
+  the same place (≤ 200 m, ≤ 20 m elevation): then that entry is used and its twin is not (PO,
+  2026-11-30; finding "duplicate (resolved)").

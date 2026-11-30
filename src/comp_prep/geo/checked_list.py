@@ -87,15 +87,19 @@ def read_checked_list(path: Path) -> list[Entry]:
 
 
 def parse_checked_list(text: str) -> list[Entry]:
-    first = text.split("\n", 1)[0]
+    first = text.replace("\r", "\n").split("\n", 1)[0]
     # Excel with German settings saves with ';' and decimal commas.
     delimiter = ";" if first.count(";") > first.count(",") else ","
-    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    # newline="": the csv module itself handles \n, \r\n and the old Mac \r line endings.
+    reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     rows: list[tuple[int, list[str]]] = []
     start = 1
-    for row in reader:  # a notes cell typed with Alt+Enter spans several file lines
-        rows.append((start, row))
-        start = reader.line_num + 1
+    try:
+        for row in reader:  # a notes cell typed with Alt+Enter spans several file lines
+            rows.append((start, row))
+            start = reader.line_num + 1
+    except csv.Error as error:
+        raise CheckedListError(f"line {reader.line_num}: {error}") from None
     if not rows:
         raise CheckedListError("the checked list has no header line")
     header = [h.strip().lower() for h in rows[0][1]]

@@ -7,7 +7,7 @@ The checks never change the organisers' data; they only add findings. Findings w
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from comp_prep.geo.cup import Waypoint
 from comp_prep.geo.geometry import distance_m
@@ -24,12 +24,22 @@ ELEVATION_TOLERANCE_M = 50.0
 
 IMPOSSIBLE = "impossible position"
 DUPLICATE = "duplicate"
+DUPLICATE_RESOLVED = "duplicate (resolved)"
+SAME_PLACE_ELEVATION_M = 20.0
 NO_TERRAIN = "no terrain height"
 ELEVATION = "elevation mismatch"
 WARNING_WORDS = "warning words"
 MISSING = "missing data"
 # Worst first; used for sorting the suspicious-field list.
-SEVERITY = (IMPOSSIBLE, DUPLICATE, NO_TERRAIN, ELEVATION, WARNING_WORDS, MISSING)
+SEVERITY = (
+    IMPOSSIBLE,
+    DUPLICATE,
+    NO_TERRAIN,
+    ELEVATION,
+    WARNING_WORDS,
+    DUPLICATE_RESOLVED,
+    MISSING,
+)
 BLOCKING = frozenset({IMPOSSIBLE, DUPLICATE, NO_TERRAIN})
 _WORDS = ("VERY SHORT", "LAST RESORT", "GENERIC", "OBSTACLES", "NARROW", "SHORT")
 
@@ -38,6 +48,7 @@ _WORDS = ("VERY SHORT", "LAST RESORT", "GENERIC", "OBSTACLES", "NARROW", "SHORT"
 class Finding:
     kind: str
     reason: str
+    twin: int | None = None  # for duplicates: index of the other entry in the waypoint list
 
 
 @dataclass(frozen=True)
@@ -124,5 +135,62 @@ def _duplicates(waypoints: list[Waypoint], findings: dict[int, list[Finding]]) -
             gap_m = distance_m(a.lat_deg, a.lon_deg, b.lat_deg, b.lon_deg)
             if same_name or gap_m <= DUPLICATE_DISTANCE_M:
                 how = "same name" if same_name else f"{gap_m:.0f} m apart"
-                findings[i].append(Finding(DUPLICATE, f"also listed as '{b.name}' ({how})"))
-                findings[j].append(Finding(DUPLICATE, f"also listed as '{a.name}' ({how})"))
+                findings[i].append(Finding(DUPLICATE, f"also listed as '{b.name}' ({how})", j))
+                findings[j].append(Finding(DUPLICATE, f"also listed as '{a.name}' ({how})", i))
+
+
+def _same_place(a: Waypoint, b: Waypoint) -> bool:
+    if a.elevation_m is None or b.elevation_m is None:
+        return False
+    return (
+        distance_m(a.lat_deg, a.lon_deg, b.lat_deg, b.lon_deg) <= DUPLICATE_DISTANCE_M
+        and abs(a.elevation_m - b.elevation_m) <= SAME_PLACE_ELEVATION_M
+    )
+
+
+def resolve_duplicates(
+    points: list[CheckedPoint], checked_yes: set[tuple[str, str]]
+) -> list[CheckedPoint]:
+    """A duplicate stops blocking the one entry the PO checked (PO, 2026-11-30, spec 003).
+
+    Only when the PO checked exactly that entry and none of its twins, and every twin describes the
+    same place (within 200 m and 20 m of elevation). The twins stay blocked. In every other case
+    (both checked, entries disagree, same name and code twice) all entries stay blocked.
+    """
+
+    def key(i: int) -> tuple[str, str]:
+        wp = points[i].waypoint
+        return (wp.name, wp.code)
+
+    resolved = []
+    for i, point in enumerate(points):
+        twins = [f.twin for f in point.findings if f.kind == DUPLICATE and f.twin is not None]
+        if not twins or key(i) not in checked_yes:
+            resolved.append(point)
+            continue
+        twin_names = ", ".join(f"'{points[j].waypoint.name}'" for j in twins)
+        if any(key(j) == key(i) for j in twins):
+            note = "same name and code twice: cannot tell the entries apart"
+        elif any(key(j) in checked_yes for j in twins):
+            note = f"you checked both this entry and {twin_names}: set one back to no"
+        elif not all(_same_place(point.waypoint, points[j].waypoint) for j in twins):
+            note = f"{twin_names} gives a different position or elevation: check which is right"
+        else:
+            findings = [
+                Finding(
+                    DUPLICATE_RESOLVED,
+                    f"checked by you; the twin '{points[f.twin].waypoint.name}' is not used",
+                    f.twin,
+                )
+                if f.kind == DUPLICATE and f.twin is not None
+                else f
+                for f in point.findings
+            ]
+            resolved.append(replace(point, findings=findings))
+            continue
+        findings = [
+            replace(f, reason=f"{f.reason}; {note}") if f.kind == DUPLICATE else f
+            for f in point.findings
+        ]
+        resolved.append(replace(point, findings=findings))
+    return resolved
