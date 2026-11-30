@@ -1,7 +1,7 @@
 ﻿name,code,type,latitude,longitude,elevation_m,runway_dir_deg,runway_length_m,phone,checked,checked_on,notes,status
-000RietiFin,000Fin,airfield (grass),42.429700,12.848900,391,0,,,yes,,,
+000RietiFin,000Fin,airfield (grass),42.429700,12.848900,391,0,,,no,,,
 155Vallesanta,155Vanta,gliding site,42.427783,12.805000,387,0,,,no,,,
-173Lavello,Lavello,airfield (grass),41.046950,15.785833,311,0,600,,yes,,,
+173Lavello,Lavello,airfield (grass),41.046950,15.785833,311,0,600,,no,,,
 ABRUZ FLY,BLUWIN,airfield (grass),42.031117,13.888050,500,0,450,,yes,,,
 ACCUMULI,ARQATA,outlanding field,42.737783,13.268333,848,0,180,,no,,,
 ACQASP,ACQASP,outlanding field,42.673617,12.553333,300,0,,,no,,,
