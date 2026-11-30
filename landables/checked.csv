@@ -1,4 +1,4 @@
-name,code,type,latitude,longitude,elevation_m,runway_dir_deg,runway_length_m,phone,checked,checked_on,notes,status
+﻿name,code,type,latitude,longitude,elevation_m,runway_dir_deg,runway_length_m,phone,checked,checked_on,notes,status
 000RietiFin,000Fin,airfield (grass),42.429700,12.848900,391,0,,,yes,,,
 155Vallesanta,155Vanta,gliding site,42.427783,12.805000,387,0,,,no,,,
 173Lavello,Lavello,airfield (grass),41.046950,15.785833,311,0,600,,yes,,,
@@ -39,7 +39,7 @@ GUALDOx,GUALDOx,gliding site,43.273617,12.744167,420,0,520,,yes,,,
 GUBBIO,GUBBIO,airfield (grass),43.319450,12.578333,420,0,300,,yes,,,
 LAPIAN,LAPIAN,outlanding field,41.747783,14.089167,820,0,,,no,,,
 LAQUILA,LAQUILA,airfield (grass),42.301117,13.516383,571,29,650,,yes,,,
-LAVELLO,Lavello,airfield (grass),41.046950,15.785833,311,0,600,393663859004,yes,,,
+LAVELLO,Lavello,airfield (grass),41.046950,15.785833,311,0,600,+393663859004,yes,,,
 LIAP Preturo,LIAP,airfield (paved),42.379450,13.309450,674,0,1300,,yes,,,
 LUCCAA,LUCCAA,airfield (grass),43.827217,10.578617,12,0,,,yes,,,
 MASION,MASION,outlanding field,42.528333,13.293050,1013,0,150,,no,,,
