@@ -1,0 +1,30 @@
+# Assumptions for the safety-height cards (spec 004, AC6). Printed on every card.
+# Change a value here and run `comp-prep cards` again: every card changes.
+# Heights: GPS height in metres above sea level (ADR-0011).
+
+[polar]
+# Standard LS3 polar from the XCSoar polar list ("LS-3", src/Polar/PolarStore.cpp),
+# fetched 2026-11-30 (PO: "use a public polar database"). Speed km/h, sink m/s.
+source = "XCSoar polar list, entry LS-3 (reference mass 383 kg)"
+reference_mass_kg = 383
+points = [[93.0, 0.64], [127.0, 0.93], [148.2, 1.28]]
+# Sink rate made this much worse than the book (1.20 = 20 % worse). PO, 2026-11-30.
+sink_factor = 1.20
+
+[wind]
+# Headwind against every glide: the 75th percentile over past days of each day's strongest wind
+# at any height (spec 002 day wind), never less than the minimum. PO, 2026-11-30.
+percentile = 75
+minimum_kmh = 15
+
+[margins]
+arrival_above_field_m = 300      # PO, 2026-11-30
+gps_margin_m = 30                # ADR-0011 condition 2 (cannot be set lower)
+terrain_clearance_m = 150        # along the glide path; PO, 2026-11-30 (not 50 m)
+airspace_warning_m = 300         # ADR-0011 condition 3 (cannot be set lower)
+
+[computation]
+point_spacing_m = 500            # points along each crossing
+path_sample_m = 25               # terrain checks along each glide path (finer than the 30 m grid;
+                                 # the highest grid point around each check counts)
+highest_start_m = 4000           # above this: "no safe glide"

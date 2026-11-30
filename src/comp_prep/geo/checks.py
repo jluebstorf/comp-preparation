@@ -9,8 +9,9 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from comp_prep.geo.cup import Waypoint
+from comp_prep.geo.cup import ORGANISERS, Waypoint
 from comp_prep.geo.geometry import distance_m
+from comp_prep.geo.ratings import OLD_BEFORE_YEAR, Matched, Rating
 from comp_prep.geo.terrain import Terrain
 
 # Rieti airfield (LIQN), from the organisers' finish point.
@@ -30,12 +31,20 @@ NO_TERRAIN = "no terrain height"
 ELEVATION = "elevation mismatch"
 WARNING_WORDS = "warning words"
 MISSING = "missing data"
+# streckenflug.at ratings (ADR-0010). Not blocking: "rating not confirmed" only stops the rating
+# from standing in for the PO's check (see comp_prep.geo.safety).
+RATING_UNCONFIRMED = "rating not confirmed"
+POSSIBLE_MATCH = "possible match"
+OLD_RATING = "old rating"
 # Worst first; used for sorting the suspicious-field list.
 SEVERITY = (
     IMPOSSIBLE,
     DUPLICATE,
     NO_TERRAIN,
+    RATING_UNCONFIRMED,
     ELEVATION,
+    POSSIBLE_MATCH,
+    OLD_RATING,
     WARNING_WORDS,
     DUPLICATE_RESOLVED,
     MISSING,
@@ -56,6 +65,7 @@ class CheckedPoint:
     waypoint: Waypoint
     terrain_m: float | None
     findings: list[Finding]
+    rating: Rating | None = None
 
     @property
     def kinds(self) -> list[str]:
@@ -131,7 +141,10 @@ def _duplicates(waypoints: list[Waypoint], findings: dict[int, list[Finding]]) -
             b = waypoints[j]
             if a.landable != b.landable:
                 continue  # a turnpoint on top of an airfield is normal
-            same_name = a.name.strip().lower() == b.name.strip().lower()
+            # Across sources the names differ in spelling ("GUBBIO" / "Gubbio" 450 m apart); the
+            # rating match (300 m / 1 km) takes the place of the name check there.
+            same_source = a.source == b.source
+            same_name = same_source and a.name.strip().lower() == b.name.strip().lower()
             gap_m = distance_m(a.lat_deg, a.lon_deg, b.lat_deg, b.lon_deg)
             if same_name or gap_m <= DUPLICATE_DISTANCE_M:
                 how = "same name" if same_name else f"{gap_m:.0f} m apart"
@@ -162,19 +175,22 @@ def resolve_duplicates(
         wp = points[i].waypoint
         return (wp.name, wp.code)
 
+    def checked_by_po(i: int) -> bool:  # the checked list holds organisers' fields only
+        return points[i].waypoint.source == ORGANISERS and key(i) in checked_yes
+
     def same_key(i: int, j: int) -> bool:  # ignoring case: "FIELD" and "Field" cannot be told apart
         return tuple(x.strip().lower() for x in key(i)) == tuple(x.strip().lower() for x in key(j))
 
     resolved = []
     for i, point in enumerate(points):
         twins = [f.twin for f in point.findings if f.kind == DUPLICATE and f.twin is not None]
-        if not twins or key(i) not in checked_yes:
+        if not twins or not checked_by_po(i):
             resolved.append(point)
             continue
         twin_names = ", ".join(f"'{points[j].waypoint.name}'" for j in twins)
         if any(same_key(i, j) for j in twins):
             note = "same name and code twice: cannot tell the entries apart"
-        elif any(key(j) in checked_yes for j in twins):
+        elif any(checked_by_po(j) for j in twins):
             note = f"you checked both this entry and {twin_names}: set one back to no"
         elif not all(_same_place(point.waypoint, points[j].waypoint) for j in twins):
             note = f"{twin_names} gives a different position or elevation: check which is right"
@@ -197,3 +213,40 @@ def resolve_duplicates(
         ]
         resolved.append(replace(point, findings=findings))
     return resolved
+
+
+def apply_ratings(points: list[CheckedPoint], matched: Matched) -> list[CheckedPoint]:
+    """Attach streckenflug.at ratings and their findings (spec 003 AC10, ADR-0010).
+
+    ``points`` are the checked points of ``matched.waypoints``, in the same order. A rating is
+    confirmed only if its stated elevation agrees with the terrain at the field's position within
+    50 m: two independent sources agreeing confirm the position.
+    """
+    result = []
+    for i, point in enumerate(points):
+        rating = matched.rating.get(i)
+        findings = list(point.findings)
+        if i in matched.possible_match:
+            findings.append(Finding(POSSIBLE_MATCH, matched.possible_match[i]))
+        if rating is None:
+            result.append(replace(point, findings=findings))
+            continue
+        stated = rating.field.elevation_m
+        if point.terrain_m is None or stated is None:
+            findings.append(
+                Finding(RATING_UNCONFIRMED, "no elevation in the catalogue or no terrain height")
+            )
+        elif abs(stated - point.terrain_m) > ELEVATION_TOLERANCE_M:
+            findings.append(
+                Finding(
+                    RATING_UNCONFIRMED,
+                    f"catalogue {stated:.0f} m, terrain {point.terrain_m:.0f} m "
+                    f"({stated - point.terrain_m:+.0f} m): position not confirmed",
+                )
+            )
+        if rating.year < OLD_BEFORE_YEAR:
+            findings.append(
+                Finding(OLD_RATING, f"rated in {rating.year}; the field may have changed")
+            )
+        result.append(replace(point, findings=findings, rating=rating))
+    return result

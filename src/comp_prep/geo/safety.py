@@ -1,10 +1,17 @@
-"""The only way to get landable fields for a safety calculation (spec 003, AC6).
+"""The only way to get landable fields for a safety calculation (spec 003, AC6 and AC11).
 
-A field is returned only if the PO marked it ``checked = yes`` in ``landables/checked.csv``, it has
-no blocking finding (impossible position, duplicate, unknown terrain height) and its terrain
-height is known. If the checked list was edited after the last ``comp-prep geo`` run, this
-refuses to answer until the command has been run again, so a field the PO has just un-checked is
-never used from an older database.
+A field is returned only if it has no blocking finding (impossible position, duplicate, unknown
+terrain height), its terrain height is known, the PO has not marked it ``unusable``, and either
+
+- the PO marked it ``checked = yes`` in ``landables/checked.csv``, or
+- it has a streckenflug.at rating whose position the terrain model confirms (no "rating not
+  confirmed" finding) — ADR-0010, until the PO's manual pass before the competition.
+
+The field height of a returned field is the terrain model at its position: the position is
+confirmed (by the PO or by catalogue and terrain agreeing), and the stated heights are rough.
+If the checked list was edited after the last ``comp-prep geo`` run, this refuses to answer until
+the command has been run again, so a field the PO has just un-checked is never used from an older
+database.
 
 Guardrail: ``tests/guardrails/test_landables_only_via_safety_function.py`` proves that no other
 code reads the waypoint tables of the geo database.
@@ -18,7 +25,11 @@ from pathlib import Path
 
 import duckdb
 
-from comp_prep.geo.checks import BLOCKING
+from comp_prep.geo.checked_list import UNUSABLE
+from comp_prep.geo.checks import BLOCKING, RATING_UNCONFIRMED
+from comp_prep.geo.ratings import COLOUR
+
+CHECKED_BY_PO = "checked by you"
 
 
 class StaleDatabaseError(RuntimeError):
@@ -32,11 +43,21 @@ class SafeLandable:
     kind: str
     lat_deg: float
     lon_deg: float
-    elevation_m: float | None  # as stated by the organisers
-    terrain_m: float  # terrain model at the stated position
+    elevation_m: float | None  # as stated in the source file (organisers or catalogue)
+    terrain_m: float  # terrain model at the position
     runway_dir_deg: int | None
     runway_length_m: float | None
     warnings: list[str]  # non-blocking findings (e.g. "VERY SHORT") the caller must show
+    source: str  # "organisers" or "streckenflug.at"
+    basis: str  # "checked by you" or "rated by streckenflug.at 2021 (Kat A), not checked by you"
+    colour: str | None  # rating colour: "green", "yellow", "red" (None: no rating)
+    emergency_only: bool  # Kat C: never a planned destination, only the last option
+    rating_note: str  # the catalogue's description for Kat B and C fields (to show), else ""
+
+    @property
+    def field_elevation_m(self) -> float:
+        """Height of the field for safety calculations: the terrain model at its position."""
+        return self.terrain_m
 
 
 def file_sha256(path: Path) -> str:
@@ -55,26 +76,44 @@ def landables_for_safety(db_path: Path, checked_list: Path) -> list[SafeLandable
         rows = con.execute(
             """
             SELECT name, code, kind, lat_deg, lon_deg, elevation_m, terrain_m, runway_dir_deg,
-                   runway_length_m, finding_kinds, findings
+                   runway_length_m, finding_kinds, findings, source, checked, rating_category,
+                   rating_year, rating_description
             FROM waypoints
-            WHERE landable AND checked = 'yes' AND terrain_m IS NOT NULL
+            WHERE landable AND terrain_m IS NOT NULL
               AND NOT list_has_any(finding_kinds, ?)
-            ORDER BY name, code
+              AND coalesce(checked, '') <> ?
+              AND (checked = 'yes'
+                   OR (rating_category IS NOT NULL
+                       AND NOT list_contains(finding_kinds, ?)))
+            ORDER BY name, code, source
             """,
-            [sorted(BLOCKING)],
+            [sorted(BLOCKING), UNUSABLE, RATING_UNCONFIRMED],
         ).fetchall()
-    return [
-        SafeLandable(
-            name=r[0],
-            code=r[1],
-            kind=r[2],
-            lat_deg=r[3],
-            lon_deg=r[4],
-            elevation_m=r[5],
-            terrain_m=r[6],
-            runway_dir_deg=r[7],
-            runway_length_m=r[8],
-            warnings=[f"{kind}: {reason}" for kind, reason in zip(r[9], r[10], strict=True)],
-        )
-        for r in rows
-    ]
+    return [_landable(r) for r in rows]
+
+
+def _landable(r: tuple[object, ...]) -> SafeLandable:
+    category = r[13]
+    by_po = r[12] == "yes"
+    if by_po:
+        basis = CHECKED_BY_PO
+    else:
+        basis = f"rated by streckenflug.at {r[14]} (Kat {category}), not checked by you"
+    note = str(r[15] or "") if category in ("B", "C") else ""
+    return SafeLandable(
+        name=str(r[0]),
+        code=str(r[1]),
+        kind=str(r[2]),
+        lat_deg=float(r[3]),  # type: ignore[arg-type]
+        lon_deg=float(r[4]),  # type: ignore[arg-type]
+        elevation_m=None if r[5] is None else float(r[5]),  # type: ignore[arg-type]
+        terrain_m=float(r[6]),  # type: ignore[arg-type]
+        runway_dir_deg=None if r[7] is None else int(r[7]),  # type: ignore[call-overload]
+        runway_length_m=None if r[8] is None else float(r[8]),  # type: ignore[arg-type]
+        warnings=[f"{k}: {why}" for k, why in zip(r[9], r[10], strict=True)],  # type: ignore[call-overload]
+        source=str(r[11]),
+        basis=basis,
+        colour=COLOUR.get(str(category)) if category else None,
+        emergency_only=category == "C",
+        rating_note=note,
+    )

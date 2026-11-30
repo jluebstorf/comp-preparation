@@ -14,7 +14,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-FORBIDDEN_SUFFIXES = {".igc", ".nmea", ".kml", ".kmz", ".duckdb", ".parquet", ".sqlite", ".db"}
+FORBIDDEN_SUFFIXES = {".igc", ".nmea", ".kml", ".kmz", ".duckdb", ".parquet", ".sqlite", ".db",
+                      ".cupx"}  # fmt: skip
+# ADR-0010: the streckenflug.at catalogue is for private use only; never tracked, wherever saved.
+PRIVATE_CATALOGUE = re.compile(r"(^|/)streckenflug-[^/]*/", re.IGNORECASE)
 # ADR-0007: the only tracked paths under data/.
 ALLOWED_DATA = (
     re.compile(r"^data/inbox/[^/]+/pages/[^/]+\.html?$", re.IGNORECASE),
@@ -30,7 +33,7 @@ def _tracked_files() -> list[str]:
 
 
 def _allowed(name: str) -> bool:
-    if Path(name).suffix.lower() in FORBIDDEN_SUFFIXES:
+    if Path(name).suffix.lower() in FORBIDDEN_SUFFIXES or PRIVATE_CATALOGUE.search(name):
         return False
     if name.startswith("data/"):
         return any(pattern.match(name) for pattern in ALLOWED_DATA)
@@ -70,3 +73,11 @@ def test_allowed_paths_are_exactly_pages_and_downloads() -> None:
     assert not _allowed("data/inbox/cim-2026/pages/notes.txt")
     assert not _allowed("data/catalogue/catalogue.duckdb")
     assert not _allowed("data/catalogue/missing.html")
+
+
+def test_streckenflug_catalogue_is_never_tracked_wherever_it_is_saved() -> None:
+    assert _ignored("data/inbox/streckenflug-20261130/rieti_de.cupx")
+    assert _ignored("data/inbox/streckenflug-20261130/downloads/POINTS.CUP")
+    assert _ignored("data/inbox/cim-2026/downloads/rieti_de.cupx")
+    assert not _allowed("data/inbox/streckenflug-20261130/downloads/POINTS.CUP")
+    assert not _allowed("data/inbox/cim-2026/downloads/rieti_de.cupx")

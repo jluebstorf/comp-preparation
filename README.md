@@ -189,8 +189,11 @@ writes `data/geo/geo.duckdb` plus a list of suspicious fields in `data/geo/suspi
 Your list of checked landable fields is `landables/checked.csv` (committed; open it in Numbers or
 Excel). Every field starts as `checked = no`. After you have checked a field yourself, set
 `checked` to `yes`, add the date in `checked_on` and anything you found in `notes`, save, and run
-`comp-prep geo` again. Only fields marked `yes` without a blocking finding (impossible position,
-duplicate, unknown terrain height) are ever used for safety heights. If the organisers later move
+`comp-prep geo` again. A field is used for safety heights only without a blocking finding
+(impossible position, duplicate, unknown terrain height) and if you marked it `yes`, or, for now,
+if streckenflug.at rates it and its position is confirmed by the terrain (see below). Set
+`checked` to `unusable` to keep a field out whatever its rating (`no` just means "not checked
+yet"). If the organisers later move
 a field by more than 100 m or change its elevation by more than 20 m, it goes back to `re-check`.
 A field listed twice (e.g. RIETI and 000RietiFin): mark only the one entry you checked as `yes`;
 the other stays out. If you mark both, neither is used.
@@ -199,8 +202,40 @@ you edited.
 Write corrections (e.g. "real elevation 120 m") in `notes`; do not change the position or
 elevation columns, or the field goes back to `re-check` on the next run.
 
+**streckenflug.at ratings (ADR-0010).** Put the catalogue you downloaded from streckenflug.at
+(`.cupx`) into a folder `data/inbox/streckenflug-YYYYMMDD/` (git-ignored: its terms allow private
+use only, no copying or passing on). The newest such folder is used, or choose a file with
+`--ratings`. Kat A = green, Kat B = yellow (caution), Kat C = red (emergency only). An organisers'
+field takes the rating of a catalogue field within 300 m; other catalogue fields are added as
+fields of their own. A rating stands in for your check only if the catalogue's elevation agrees
+with the terrain within 50 m. Ratings before 2015 are used with a warning. The summary line
+"Usable for safety heights" says how many fields are usable and on which basis.
+
 Terrain: Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
+
+### Safety-height cards (spec 004)
+Run `uv run comp-prep geo` first (terrain and usable fields), and `uv run comp-prep flights` for
+the observed heights; then `uv run comp-prep cards`. It writes `data/cards/cards.html` (print it
+for the kneeboard, A5) and `data/cards/cards.csv`. All heights are **GPS height above sea level,
+as on your LX9070** (ADR-0011).
+
+- The crossings are in `sections/sections.csv`: name, start and end point, corridor width. The
+  first six were drawn by the agent; correct them in Google Earth: open
+  `data/cards/crossings.kml` (written by every run), drag the ends of each line (or add a new
+  line; it is flown from its first to its last point; drag a new line into the "Key
+  crossings" folder, or it is not saved with the file), save it as KML (not KMZ) (File → Save → Save Place
+  As…, type KML), then run `uv run comp-prep cards --lines-from <saved file>.kml`. Lines are
+  matched by name; a crossing missing from the file is kept (delete it in the CSV).
+- The summary line of each crossing says how many 15 m logs were read, how many came into the
+  corridor and how many crossed it the other way: if "used" is 0, this shows why.
+- The assumptions are in `sections/assumptions.toml`: LS3 polar (XCSoar polar list) with sink
+  20 % worse, headwind (75th percentile of past days, at least 15 km/h), 300 m above the field,
+  150 m above the terrain all the way, 30 m GPS margin. Change a value and run again.
+- **Minimum safe** is calculated (terrain + polar + wind + margins + usable fields), never taken
+  from other pilots' flights. "NO SAFE GLIDE" means no usable field is reachable from part of the
+  crossing. **Typical fast** and **top of band** come from the fastest third of the 15 m flights,
+  with the number of flights behind them.
 
 ### Test
 `scripts/verify` runs everything: format, lint, type check, tests (coverage ≥ 85%) and the
@@ -219,4 +254,5 @@ the LX9070.
 ### Guardrails
 - `tests/guardrails/test_no_flight_data_in_git.py`: no flight logs or pilot data in git.
 - `tests/guardrails/test_landables_only_via_safety_function.py`: landable fields reach safety
-  calculations only through the one function that keeps unchecked fields out (ADR-0008).
+  calculations only through the one function that keeps unchecked and unrated fields out
+  (ADR-0008, ADR-0010).

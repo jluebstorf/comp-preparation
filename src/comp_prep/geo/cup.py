@@ -2,7 +2,8 @@
 
 Columns are found by the header names, so both the old (``rwlen,freq,desc``) and the newer
 (``rwwidth``, ``userdata``, ``pics``) layouts work. A line that cannot be read is reported with its
-line number and reason; nothing is guessed.
+line number and reason; nothing is guessed. A ``.cupx`` (SeeYou's zip of pictures plus
+``POINTS.CUP``) is read through its ``POINTS.CUP``.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ from __future__ import annotations
 import csv
 import io
 import re
+import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,6 +34,7 @@ _TASKS_MARKER = "-----related tasks-----"
 _COORD = re.compile(r"^(\d{2,3})(\d{2}\.\d+)([NSEW])$")
 _LENGTH = re.compile(r"^(\d+(?:\.\d+)?)\s*(m|ft|nm|ml)?$", re.IGNORECASE)
 _PHONE = re.compile(r"\+?\d[\d -]{6,}\d")
+ORGANISERS = "organisers"
 
 
 class CupError(ValueError):
@@ -50,6 +54,7 @@ class Waypoint:
     runway_length_m: float | None
     frequency: str
     description: str
+    source: str = ORGANISERS  # "organisers" or "streckenflug.at" (ADR-0010)
 
     @property
     def landable(self) -> bool:
@@ -103,11 +108,39 @@ def parse_length_m(text: str, default_unit: str = "m") -> float | None:
 
 
 def read_cup(path: Path) -> CupFile:
+    if path.suffix.lower() == ".cupx":
+        try:
+            return parse_cup(_points_from_cupx(path).decode("utf-8-sig", errors="replace"))
+        except CupError as error:
+            raise CupError(f"{path.name}: {error}") from None
     size = path.stat().st_size
     if size > MAX_FILE_BYTES:
         raise CupError(f"{path.name} is {size} bytes; more than {MAX_FILE_BYTES} is not expected")
     text = path.read_bytes().decode("utf-8-sig", errors="replace")
     return parse_cup(text)
+
+
+def _points_from_cupx(path: Path) -> bytes:
+    """The ``POINTS.CUP`` inside a .cupx (the pictures are not read)."""
+    again = "download the catalogue again, or choose another file with --ratings"
+    too_big = f"its POINTS.CUP is larger than {MAX_FILE_BYTES // 1_000_000} MB; {again}"
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = [i for i in archive.infolist() if i.filename.upper() == "POINTS.CUP"]
+            if len(members) != 1:
+                found = "no" if not members else f"{len(members)}"
+                raise CupError(f"has {found} POINTS.CUP inside (exactly one expected); {again}")
+            if members[0].file_size > MAX_FILE_BYTES:
+                raise CupError(too_big)
+            with archive.open(members[0]) as member:
+                data = member.read(MAX_FILE_BYTES + 1)
+    except (zipfile.BadZipFile, zlib.error, EOFError) as error:
+        raise CupError(f"is damaged and cannot be read ({error}); {again}") from None
+    except (RuntimeError, NotImplementedError) as error:  # encrypted, unsupported compression
+        raise CupError(f"cannot be opened ({error}); {again}") from None
+    if len(data) > MAX_FILE_BYTES:
+        raise CupError(too_big)
+    return data
 
 
 def _records(text: str) -> list[tuple[int, int, list[str]]]:
