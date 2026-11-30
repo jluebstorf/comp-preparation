@@ -6,6 +6,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 ## [Unreleased]
 
 ### Added
+- `comp-prep routes` (spec 005, step 2): routes between climb areas that 5+ pilots flew on 3+
+  days, each with a calculated commit height (spec 004 engine, fields checked by you only), the
+  point of no return, a trap warning, the pilots' observed heights and the usable fields along
+  it; in Google Earth and `data/routes/routes.csv`.
 - `comp-prep routes` (spec 005, step 1): maps from the 15 m flights for Google Earth
   (`data/routes/routes.kml`, plus CSV tables): where pilots glide (traffic), where they climb
   (thermals, 200 m or more, before and after the start apart) and where it went wrong

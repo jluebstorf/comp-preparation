@@ -237,7 +237,7 @@ as on your LX9070** (ADR-0011).
   crossing. **Typical fast** and **top of band** come from the fastest third of the 15 m flights,
   with the number of flights behind them.
 
-### Maps from the 15 m flights (spec 005, step 1)
+### Maps and routes from the 15 m flights (spec 005)
 Run `uv run comp-prep catalogue`, `uv run comp-prep flights` and `uv run comp-prep geo` first;
 then `uv run comp-prep routes`. Open `data/routes/routes.kml` in Google Earth; the layers can be
 switched on and off:
@@ -257,7 +257,21 @@ What was analysed and what was left out is in `data/routes/summary.txt` and in t
 description. **An empty area means no recorded event, not a safe area.** Heights are GPS heights
 above sea level and only come from logs with a checked altitude (ADR-0011). The thresholds are in
 `routes/settings.toml`. The files contain other pilots' flights: they stay in `data/` and are not
-for sharing. Routes with commit heights follow in the next step.
+for sharing.
+
+**Routes** (layer "Routes", cyan; orange = trap warning): glides between two climb areas (8 km)
+that at least 5 pilots flew on at least 3 different days. Click a route or its label for:
+- **commit height** at its start (GPS): calculated like the cards (LS3 polar 20 % worse,
+  headwind, 300 m above the field, 150 m above the terrain, 30 m GPS margin, no lift) along the
+  typical path and on to the best usable field (checked by you), at any distance; the field and
+  its distance from the route's end are named. Never taken from other pilots;
+- **point of no return**: where, from the commit height and without lift, the start area's best
+  field goes out of reach (layer "points of no return");
+- **trap warning**: no usable field can be reached from the end, or 20 % or more of the route's
+  pilots (at least 3) landed out within 20 km after it;
+- what the pilots did (fast pilots' start and arrival heights, how many reached the end), with
+  the number of flights; and the usable fields along the route (layer "Usable fields").
+The same numbers are in `data/routes/routes.csv`.
 
 ### Test
 `scripts/verify` runs everything: format, lint, type check, tests (coverage ≥ 85%) and the

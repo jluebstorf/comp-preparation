@@ -1,7 +1,4 @@
-"""``comp-prep routes``: maps from the 15 m flights (spec 005; step 1: AC1-AC3, AC7, AC8).
-
-Routes with commit heights (AC4-AC6) follow in the next step.
-"""
+"""``comp-prep routes``: maps and routes from the 15 m flights (spec 005, AC1-AC8)."""
 
 from __future__ import annotations
 
@@ -10,9 +7,14 @@ from pathlib import Path
 
 import duckdb
 
+from comp_prep.cards.polar import Polar, PolarError
+from comp_prep.cards.settings import SettingsError as SafetySettingsError
+from comp_prep.cards.settings import read_settings as read_safety_settings
+from comp_prep.cards.wind import headwind
 from comp_prep.flights.igc import IgcError, Track, read_track
-from comp_prep.geo.safety import StaleDatabaseError, airfields_for_flight_ends
+from comp_prep.geo.safety import StaleDatabaseError, airfields_for_flight_ends, landables_for_safety
 from comp_prep.geo.terrain import Terrain, tiles_for_box
+from comp_prep.routes.commit import route_heights
 from comp_prep.routes.flight import (
     AIRFIELD_LANDING,
     ENGINE_SAVE,
@@ -24,6 +26,7 @@ from comp_prep.routes.flight import (
     analyse_flight,
 )
 from comp_prep.routes.grid import Cell, Grid
+from comp_prep.routes.hops import Hop
 from comp_prep.routes.inputs import ClimbRow, read_flights
 from comp_prep.routes.maps import (
     clusters,
@@ -34,7 +37,9 @@ from comp_prep.routes.maps import (
     thermal_squares,
     traffic_squares,
 )
-from comp_prep.routes.output import Maps, write_csvs, write_kml
+from comp_prep.routes.network import build_routes, climb_areas, is_failure
+from comp_prep.routes.output import Maps, write_csvs, write_kml, write_routes_csv
+from comp_prep.routes.routeview import route_view
 from comp_prep.routes.settings import SettingsError, read_settings
 
 LOG_MISSING = "log file missing"
@@ -65,11 +70,16 @@ def run_routes(
     inbox: Path,
     terrain_dir: Path,
     out: Path,
+    safety_settings_path: Path,
+    checked_path: Path,
 ) -> int:
     try:
         settings = read_settings(settings_path)
+        safety = read_safety_settings(safety_settings_path)
+        polar = Polar.from_points(safety.polar_points, safety.sink_factor)
         airfields = airfields_for_flight_ends(geo_db)
-    except (SettingsError, StaleDatabaseError) as error:
+        fields = landables_for_safety(geo_db, checked_path)
+    except (SettingsError, SafetySettingsError, PolarError, StaleDatabaseError) as error:
         print(f"Cannot make the maps: {error}. Old maps were left unchanged.")
         return 2
     except duckdb.Error as error:
@@ -90,8 +100,15 @@ def run_routes(
     if not flights:
         print("No 15 m flights in the flight database; run comp-prep flights first.")
         return 2
+    try:
+        wind = headwind(flights_db, safety)
+        glide = polar.best_glide(wind.kmh)
+    except (duckdb.Error, PolarError) as error:
+        print(f"Cannot make the routes: no glide ratio ({error}). Old maps were left unchanged.")
+        return 2
     grid = Grid.from_settings(settings)
     positions = [(c.lat_deg, c.lon_deg) for f in flights for c in f.climbs]
+    positions += [(f.lat_deg, f.lon_deg) for f in fields]
     terrain = Terrain(terrain_dir)
     load = None
     if positions:
@@ -108,6 +125,7 @@ def run_routes(
     climbs: list[tuple[str, ClimbRow, float | None]] = []
     events: list[Event] = []
     low_points: list[LowPoint] = []
+    hops: list[Hop] = []
     takeoffs: list[str | None] = []
     skipped: Counter[str] = Counter()
     first_error = ""
@@ -135,6 +153,7 @@ def run_routes(
         events.extend(result.events)
         takeoffs.append(result.takeoff_airfield)
         low_points.extend(result.low_points)
+        hops.extend(result.hops)
         no_heights += not result.heights_used
         no_gps_low += result.low_points_without_gps
 
@@ -156,6 +175,17 @@ def run_routes(
     lows = low_saves(low_points, terrain, airfields, settings)
     found, single = clusters(events + lows.events, settings.cluster_m)
     fast = {f.flight_id for f in flights if f.fast}
+    areas = climb_areas(on_task, grid, settings)
+    network = build_routes(areas, hops, [e for e in events if is_failure(e)], settings)
+    views = []
+    for route in network:
+        heights = route_heights(route.path, fields, ratio=glide.ratio, terrain=terrain,
+                                settings=safety, near_m=settings.fields_near_m)  # fmt: skip
+        views.append(route_view(route, heights, settings))
+    assumptions = (
+        " ".join(safety.lines()) + f" Headwind used: {wind.note}; glide ratio over the ground "
+        f"{glide.ratio:.1f}."
+    )
     kinds = Counter(e.kind for e in events + lows.events)
     n_glides = sum(len(f.glides) for f in flights if f.flight_id in traffic)
     lines = [
@@ -182,6 +212,15 @@ def run_routes(
                      "(run comp-prep geo to download the missing tiles)")  # fmt: skip
     if load is not None and load.failed:
         lines.append(f"  - {len(load.failed)} terrain tile(s) missing: run comp-prep geo")
+    no_field = sum(v.heights.commit_m_msl is None for v in views)
+    lines.append(f"Routes: {len(views)} between {len(areas)} climb areas ({len(hops)} glides "
+                 f"from climb to climb); trap warnings: {sum(v.trap for v in views)}; no field at "
+                 f"the end: {no_field}")  # fmt: skip
+    if any(v.heights.terrain_unknown for v in views):
+        lines.append("  - some fields left out of commit heights: terrain unknown "
+                     "(run comp-prep geo)")  # fmt: skip
+    if not wind.from_data:
+        lines.append(f"  - WARNING: headwind is only the minimum ({wind.note})")
     lines.append(f"Danger clusters (within {settings.cluster_m / 1000:g} km): {len(found)}; "
                  f"single events: {len(single)}")  # fmt: skip
     maps = Maps(
@@ -191,6 +230,8 @@ def run_routes(
         clusters=found,
         single_events=single,
         notes=list(lines),
+        routes=views,
+        assumptions=assumptions,
     )
     on_map = sum(t.flights >= settings.traffic_map_min_flights for t in maps.traffic)
     dots = sum(t.flights >= settings.thermal_map_min_flights for t in maps.thermals)
@@ -204,6 +245,7 @@ def run_routes(
                   thermal_min=settings.thermal_map_min_flights,
                   quiet_min=settings.traffic_map_quiet_min_flights)  # fmt: skip
         write_csvs(maps, grid, out)
+        write_routes_csv(maps, out / "routes.csv")
         (out / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as error:
         print(f"Could not write the maps to {out} ({error}); the files there may be mixed old "
@@ -213,12 +255,12 @@ def run_routes(
     print("Maps from the 15 m flights (heights: GPS above sea level)")
     for line in lines:
         print(f"  {line}")
-    print("  Routes: not yet (next step of spec 005)")
     if load is not None and load.list_problem:
         print(f"  Terrain tile list: {load.list_problem}")
     print(
         f"Maps for Google Earth: {out / 'routes.kml'}; tables: {out / 'traffic.csv'}, "
-        f"{out / 'thermals.csv'}, {out / 'danger.csv'}; what was left out: {out / 'summary.txt'}"
+        f"{out / 'thermals.csv'}, {out / 'danger.csv'}, {out / 'routes.csv'}; what was left "
+        f"out: {out / 'summary.txt'}"
     )
     # Flights without trusted heights do not make the run incomplete: that is a lasting property
     # of their logs (ADR-0011), counted and written into the maps, not something a rerun fixes.
@@ -228,5 +270,7 @@ def run_routes(
         or lows.faulty_gps > 0
         or no_gps_low > 0
         or bool(load and load.failed)
+        or any(v.heights.terrain_unknown for v in views)
+        or not wind.from_data
     )
     return 1 if incomplete else 0

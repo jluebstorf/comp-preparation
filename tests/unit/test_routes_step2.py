@@ -1,0 +1,365 @@
+"""Spec 005 step 2: commit height, point of no return, routes between climb areas, traps.
+
+Oracle tests with hand-checked numbers for the safety calculation (tests rule). Synthetic data.
+Assumptions from ``sections/assumptions.toml``: arrival 300 m, terrain clearance 150 m, GPS
+margin 30 m, terrain sampled every 25 m, points of no return every 500 m, highest start 4000 m.
+The glide ratio is set to 30 here to make the arithmetic easy.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import itertools
+import math
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from comp_prep.cards.settings import read_settings as read_safety_settings
+from comp_prep.geo.geometry import destination, distance_m
+from comp_prep.geo.safety import CHECKED_BY_PO, SafeLandable
+from comp_prep.routes.commit import (
+    FIELD_TOO_HIGH,
+    NO_FIELDS,
+    TERRAIN_UNKNOWN,
+    RouteHeights,
+    densify,
+    path_required_height,
+    route_heights,
+)
+from comp_prep.routes.flight import ENGINE_SAVE, OUTLANDING, Event
+from comp_prep.routes.grid import Grid
+from comp_prep.routes.hops import Hop, extract_hops, resample
+from comp_prep.routes.inputs import ClimbRow
+from comp_prep.routes.network import (
+    Area,
+    build_routes,
+    climb_areas,
+    distance_to_path_m,
+    median_path,
+)
+from comp_prep.routes.routeview import NO_FIELD_TRAP, route_view
+from comp_prep.routes.settings import Settings, read_settings
+
+ROOT = Path(__file__).resolve().parents[2]
+RATIO = 30.0
+S = (42.50, 13.00)  # route start
+
+
+def _east(metres: float, of: tuple[float, float] = S) -> tuple[float, float]:
+    return destination(*of, 90.0, metres)
+
+
+def _north(metres: float, of: tuple[float, float] = S) -> tuple[float, float]:
+    return destination(*of, 0.0, metres)
+
+
+SAFETY = read_safety_settings(ROOT / "sections" / "assumptions.toml")
+
+
+def _routes_settings(**changes: object) -> Settings:
+    return dataclasses.replace(read_settings(ROOT / "routes" / "settings.toml"), **changes)  # type: ignore[arg-type]
+
+
+class Ground:
+    """400 m everywhere; optionally a band of ``ridge_m`` between two distances east of S, and
+    unknown terrain east of ``unknown_east_m``."""
+
+    def __init__(
+        self,
+        ridge: tuple[float, float, float] | None = None,
+        unknown_east_m: float | None = None,
+    ):
+        self.ridge = ridge
+        self.unknown_east_m = unknown_east_m
+
+    def heights_m(
+        self, lats: np.ndarray, lons: np.ndarray, *, highest_corner: bool = False
+    ) -> np.ndarray:
+        east = (lons - S[1]) * distance_m(S[0], S[1], S[0], S[1] + 1.0)
+        out = np.full(lats.shape, 400.0)
+        if self.ridge is not None:
+            low, high, height = self.ridge
+            out = np.where((east >= low) & (east <= high), height, out)
+        if self.unknown_east_m is not None:
+            out = np.where(east > self.unknown_east_m, np.nan, out)
+        return out
+
+
+def _field(
+    name: str, at: tuple[float, float], elevation: float = 400.0, **kw: object
+) -> SafeLandable:
+    values: dict[str, object] = {
+        "name": name, "code": name, "kind": "outlanding field", "lat_deg": at[0],
+        "lon_deg": at[1], "elevation_m": elevation, "terrain_m": elevation,
+        "runway_dir_deg": None, "runway_length_m": None, "warnings": [],
+        "source": "organisers", "basis": CHECKED_BY_PO, "colour": None,
+        "emergency_only": False, "rating_note": "",
+    }  # fmt: skip
+    values.update(kw)
+    return SafeLandable(**values)  # type: ignore[arg-type]
+
+
+def _heights(
+    path: list[tuple[float, float]],
+    fields: list[SafeLandable],
+    terrain: Ground | None = None,
+    near_m: float = 3000.0,
+) -> RouteHeights:
+    # Ground stands in for the terrain model (same heights_m signature).
+    return route_heights(path, fields, ratio=RATIO, terrain=terrain or Ground(),  # type: ignore[arg-type]
+                         settings=SAFETY, near_m=near_m)  # fmt: skip
+
+
+# --- commit height (oracle) --------------------------------------------------------------------
+
+
+def test_commit_height_on_flat_ground_is_the_arrival_term_along_path_and_on_to_the_field() -> None:
+    # 10 km path + 5 km on to the field: 400 + 300 + 15000/30 = 1200, + 30 GPS = 1230.
+    path = [S, _east(10_000)]
+    h = _heights(path, [_field("F", _east(15_000))])
+    assert h.commit_m_msl == 1230 and h.limited_by == "arrival"
+    assert h.commit_field is not None and h.commit_field.name == "F"
+    assert h.field_from_end_m == pytest.approx(5000, abs=5)
+
+
+def test_commit_height_follows_the_flown_path_not_the_straight_line() -> None:
+    # 10 km east then 10 km north, field at the end: 400 + 300 + 20000/30 = 1366.7 + 30 = 1396.7
+    # -> 1400 (rounded up). Straight from S it would be only 14.1 km.
+    corner = _east(10_000)
+    path = [S, corner, _north(10_000, corner)]
+    h = _heights(path, [_field("F", _north(10_000, corner))])
+    assert h.commit_m_msl == 1400
+
+
+def test_a_ridge_on_the_way_decides_the_commit_height() -> None:
+    # Ridge 1500 m from 4 to 5 km: 1500 + 150 + 5000/30 = 1816.7, + 30 = 1846.7 -> 1850.
+    path = [S, _east(10_000)]
+    h = _heights(path, [_field("F", _east(15_000))], Ground(ridge=(4000, 5000, 1500.0)))
+    assert h.commit_m_msl == 1850 and h.limited_by == "terrain"
+
+
+def test_path_required_height_is_exact_before_rounding() -> None:
+    found = path_required_height([S, _east(10_000)], _field("F", _east(15_000)), ratio=RATIO,
+                                 terrain=Ground(), settings=SAFETY)  # type: ignore[arg-type]  # fmt: skip
+    assert found is not None
+    assert found[0] == pytest.approx(1230.0, abs=0.5)
+
+
+def test_best_field_needs_the_least_height_and_kat_c_is_never_the_target() -> None:
+    near_high = _field("NEAR_HIGH", _east(11_000), elevation=1000.0)  # 1000+300+11000/30+30
+    far_low = _field("FAR_LOW", _east(20_000))  # 400+300+20000/30+30 = 1396.7
+    kat_c = _field("KAT_C", _east(10_500), emergency_only=True)
+    h = _heights([S, _east(10_000)], [near_high, far_low, kat_c])
+    assert h.commit_field is not None and h.commit_field.name == "FAR_LOW"
+    assert h.commit_m_msl == 1400
+
+
+def test_no_field_reachable_below_the_highest_start_means_no_commit_height() -> None:
+    # 120 km on to the field: 400 + 300 + 130000/30 + 30 = 5363 m > 4000 m.
+    h = _heights([S, _east(10_000)], [_field("FAR", _east(130_000))])
+    assert h.commit_m_msl is None and h.no_field_reason == FIELD_TOO_HIGH.format(m=4000)
+    assert _heights([S, _east(10_000)], []).no_field_reason == NO_FIELDS
+
+
+def test_unknown_terrain_on_the_only_way_gives_no_commit_height() -> None:
+    h = _heights([S, _east(10_000)], [_field("F", _east(15_000))], Ground(unknown_east_m=12_000))
+    assert h.commit_m_msl is None and h.no_field_reason == TERRAIN_UNKNOWN and h.terrain_unknown
+
+
+# --- point of no return (oracle) ---------------------------------------------------------------
+
+
+def test_point_of_no_return_is_where_the_start_field_goes_out_of_reach() -> None:
+    # Commit 1230 (unrounded). At x km: height left 1230 - x/30; needed to get back to the field
+    # at S: 400 + 300 + x/30 + 30 = 730 + x/30. Equal at x = 7500 m.
+    path = [S, _east(10_000)]
+    h = _heights(path, [_field("HOME", S), _field("F", _east(15_000))])
+    assert h.start_field is not None and h.start_field.name == "HOME"
+    assert h.pnr_along_m == pytest.approx(7500, abs=1) and not h.pnr_whole_way
+    assert h.pnr_point is not None
+    assert distance_m(*S, *h.pnr_point) == pytest.approx(7500, abs=5)
+
+
+def test_start_field_in_reach_the_whole_way_has_no_point_of_no_return() -> None:
+    # The start area's best field is the target field itself, beyond the end.
+    h = _heights([S, _east(10_000)], [_field("F", _east(15_000))])
+    assert h.pnr_whole_way
+
+
+def test_fields_along_the_path_include_kat_c_with_the_nearest_first() -> None:
+    path = [S, _east(10_000)]
+    near = _field("NEAR", _north(500, _east(5_000)))
+    kat_c = _field("KATC", _north(2_000, _east(2_000)), emergency_only=True)
+    far = _field("FAR", _north(5_000, _east(5_000)))
+    h = _heights(path, [far, kat_c, near, _field("F", _east(15_000))])
+    assert [f.name for f in h.fields_along] == ["NEAR", "KATC"]
+
+
+def test_densify_keeps_both_ends_and_the_spacing() -> None:
+    points = densify([S, _east(1_200)], 500.0)
+    assert len(points) == 4 and points[0][2] == 0.0
+    assert points[-1][2] == pytest.approx(1200, abs=2)
+
+
+# --- routes between climb areas ----------------------------------------------------------------
+
+DAY = date(2026, 8, 10)
+A, B = S, _east(30_000)
+
+
+def _climb(at: tuple[float, float], start: float) -> ClimbRow:
+    return ClimbRow(start, start + 300, at[0], at[1], 600.0, 2.0, 2500.0, 14.0)
+
+
+def _hop(fid: str, day: date, *, fast: bool = False, t0: float = 40_000.0,
+         start_m: float | None = 2500.0) -> Hop:  # fmt: skip
+    a, b = _climb(A, t0), _climb(B, t0 + 1300)
+    path = (A, _north(1000, _east(15_000)), B)
+    return Hop(fid, day, fast, a, b, a.end_utc_s, b.start_utc_s, path, start_m, 1500.0)
+
+
+def _areas() -> list[Area]:
+    return [Area(1, *A, 10), Area(2, *B, 10)]
+
+
+def test_glides_by_five_flights_on_three_days_are_a_route_with_a_median_path() -> None:
+    days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
+    hops = [_hop(f"f{i}", d, fast=i < 2) for i, d in enumerate(days)]
+    (route,) = build_routes(_areas(), hops, [], _routes_settings())
+    assert route.name == "R1" and route.start.name == "T1" and route.end.name == "T2"
+    assert route.flights == 5 and route.days == 3 and route.fast_flights == 2
+    assert route.path == median_path([h.path for h in hops]) and route.reached_share == 1.0
+
+
+def test_one_days_gaggle_is_not_a_route() -> None:
+    hops = [_hop(f"f{i}", DAY) for i in range(8)]
+    assert build_routes(_areas(), hops, [], _routes_settings()) == []
+
+
+def test_one_flight_counts_once_per_route() -> None:
+    days = [DAY, date(2026, 8, 11), date(2026, 8, 12), DAY]
+    hops = [_hop(f"f{i}", d) for i, d in enumerate(days)]
+    hops += [_hop("f0", DAY, t0=50_000.0)]  # the same flight again: still 4 flights
+    assert build_routes(_areas(), hops, [], _routes_settings()) == []
+
+
+def test_landing_out_on_the_way_lowers_the_reached_share() -> None:
+    days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
+    hops = [_hop(f"f{i}", d) for i, d in enumerate(days)]
+    loser = _hop("lost", DAY, t0=30_000.0)  # climbed twice in A, then landed halfway to B
+    hops.append(dataclasses.replace(loser, to_climb=_climb(_north(2_000, A), 31_000)))
+    failure = Event(OUTLANDING, DAY, *_east(14_000), "x", utc_s=33_000.0, flight_id="lost")
+    (route,) = build_routes(_areas(), hops, [failure], _routes_settings())
+    assert route.failed == 1 and route.reached_share == pytest.approx(5 / 6)
+
+
+def test_landing_out_after_the_route_counts_for_the_trap_warning() -> None:
+    days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
+    hops = [_hop(f"f{i}", d) for i, d in enumerate(days)]
+    after = [Event(kind, DAY, *_east(10_000, B), "x", utc_s=45_000.0, flight_id=f"f{i}")
+             for i, kind in enumerate((OUTLANDING, ENGINE_SAVE, OUTLANDING))]  # fmt: skip
+    far = Event(OUTLANDING, DAY, *_east(40_000, B), "x", utc_s=45_000.0, flight_id="f3")
+    (route,) = build_routes(_areas(), hops, [*after, far], _routes_settings())
+    assert route.landed_out_after == 3  # the one 40 km beyond the end does not count
+    heights = _heights(list(route.path), [_field("F", _east(5_000, B))])
+    view = route_view(route, heights, _routes_settings())
+    assert view.trap and view.trap_reasons == (
+        "3 of 5 pilots landed out within 20 km after the end",
+    )
+    assert view.fast_start.flights == 0 and view.all_start.median_m_msl == 2500.0
+
+
+def test_route_without_a_field_at_the_end_is_a_trap() -> None:
+    days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
+    (route,) = build_routes(_areas(), [_hop(f"f{i}", d) for i, d in enumerate(days)], [],
+                            _routes_settings())  # fmt: skip
+    view = route_view(route, _heights(list(route.path), []), _routes_settings())
+    assert view.trap_reasons == (NO_FIELD_TRAP,)
+
+
+def test_climb_areas_start_at_the_busiest_square_and_drop_rare_ones() -> None:
+    grid = Grid.from_settings(_routes_settings())
+    busy = [(f"f{i}", _climb(A, 40_000.0)) for i in range(6)]
+    nearby = [(f"g{i}", _climb(_east(4_000), 40_000.0)) for i in range(2)]  # within 8 km of A
+    rare = [("h1", _climb(_east(50_000), 40_000.0))]
+    areas = climb_areas(busy + nearby + rare, grid, _routes_settings())
+    assert len(areas) == 1 and areas[0].name == "T1" and areas[0].flights == 8
+    assert distance_m(areas[0].lat_deg, areas[0].lon_deg, *A) < 1000
+
+
+def test_distance_to_a_path_is_measured_to_its_segments() -> None:
+    path = [S, _east(10_000)]
+    assert distance_to_path_m(_north(2_000, _east(5_000)), path) == pytest.approx(2000, abs=5)
+    assert distance_to_path_m(_east(12_000), path) == pytest.approx(2000, abs=5)
+
+
+# --- hops ----------------------------------------------------------------------------------------
+
+
+def test_resampled_path_is_evenly_spaced_along_the_flown_distance() -> None:
+    lats = np.array([S[0], S[0], _north(2000)[0]])
+    lons = np.array([S[1], _east(2000)[1], _east(2000)[1]])
+    path = resample(lats, lons, 5)
+    assert path is not None and len(path) == 5
+    steps = [distance_m(*a, *b) for a, b in itertools.pairwise(path)]
+    assert all(s == pytest.approx(1000, abs=10) for s in steps)
+    assert resample(lats[:1], lons[:1], 5) is None
+
+
+def test_hops_need_a_known_start_and_heights_from_trusted_logs() -> None:
+    from igc_fixtures import Sim
+
+    from comp_prep.flights.igc import Track
+
+    sim = Sim().ground(60).tow(300).circle(200, 2.0).glide(300).circle(200, 2.0).glide(60)
+    rows = sim.rows
+    track = Track(None, np.array([r[0] for r in rows], dtype=float),
+                  np.array([r[1] for r in rows]), np.array([r[2] for r in rows]),
+                  np.array([r[3] for r in rows]), np.array([r[4] for r in rows]),
+                  None, None, False, 0)  # fmt: skip
+    t0 = float(rows[0][0])
+    c1 = ClimbRow(t0 + 360, t0 + 560, 42.4, 12.9, 400.0, 2.0, 1600.0, 14.0)
+    c2 = ClimbRow(t0 + 860, t0 + 1060, 42.4, 12.9, 400.0, 2.0, 1500.0, 14.5)
+    kw = {"flight_id": "f", "day": DAY, "fast": True, "climbs": [c1, c2], "track": track,
+          "path_points": 11}  # fmt: skip
+    assert extract_hops(start_utc_s=None, gps=None, **kw) == []  # type: ignore[arg-type]
+    (hop,) = extract_hops(start_utc_s=t0, gps=None, **kw)  # type: ignore[arg-type]
+    assert hop.start_m_msl is None and len(hop.path) == 11
+    assert hop.start_utc_s == c1.end_utc_s and hop.end_utc_s == c2.start_utc_s
+    (trusted,) = extract_hops(start_utc_s=t0, gps=track.alt_gps_m, **kw)  # type: ignore[arg-type]
+    i = int(np.argmin(abs(track.t_s - c1.end_utc_s)))
+    assert trusted.start_m_msl == track.alt_gps_m[i]
+    assert not math.isnan(trusted.arrival_m_msl or math.nan)
+
+
+def test_route_appears_in_kml_and_csv_with_commit_height_return_point_and_fields(
+    tmp_path: Path,
+) -> None:
+    from comp_prep.routes.output import Maps, route_lines, write_kml, write_routes_csv
+
+    days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
+    hops = [_hop(f"SECRETID{i}", d, fast=i < 3) for i, d in enumerate(days)]
+    (route,) = build_routes(_areas(), hops, [], _routes_settings())
+    home, target = _field("HOME", A), _field("TARGET", _east(5_000, B), colour="green")
+    view = route_view(route, _heights(list(route.path), [home, target]), _routes_settings())
+    maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=[], single_events=[],
+                routes=[view], assumptions="LS3 20 % worse.")  # fmt: skip
+
+    write_kml(maps, Grid.from_settings(_routes_settings()), tmp_path / "r.kml", traffic_min=30,
+              thermal_min=5)  # fmt: skip
+    write_routes_csv(maps, tmp_path / "routes.csv")
+
+    kml = (tmp_path / "r.kml").read_text(encoding="utf-8")
+    height = f"{view.heights.commit_m_msl:.0f} m"
+    assert f"<name>R1 {height}</name>" in kml and "R1 no return" in kml
+    assert "<name>TARGET</name>" in kml and "#field_green" in kml
+    text = " ".join(route_lines(view, maps.assumptions))
+    assert "T1 -> T2" in text and "5 flights on 3 days (3 fast)" in text
+    assert f"Commit height at the start: {height} (GPS), to TARGET" in text
+    assert "never a safety height" in text and "Assumptions: LS3 20 % worse." in text
+    rows = (tmp_path / "routes.csv").read_text(encoding="utf-8").splitlines()
+    assert rows[1].startswith("R1,T1,T2,") and ",TARGET,5.0," in rows[1]
+    assert "SECRETID" not in "\n".join(rows) and "SECRETID" not in kml

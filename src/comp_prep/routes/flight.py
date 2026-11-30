@@ -35,6 +35,7 @@ from comp_prep.flights.phases import flight_window
 from comp_prep.geo.geometry import bearing_deg, distance_m
 from comp_prep.geo.safety import AirfieldPosition
 from comp_prep.routes.grid import Cell, Grid
+from comp_prep.routes.hops import Hop, extract_hops
 from comp_prep.routes.inputs import ClimbRow, FlightInput
 from comp_prep.routes.settings import Settings
 
@@ -56,6 +57,8 @@ class Event:
     detail: str  # plain words, e.g. "last climb ended at 1650 m, 6 km NE of the landing"
     height_m: float | None = None  # low save: height above the valley floor
     place: str | None = None  # landed at an airfield: its name
+    utc_s: float = math.nan  # when it happened (landing, engine start); for the routes
+    flight_id: str = ""  # internal only (routes: which flight failed); never written out
 
 
 @dataclass(frozen=True)
@@ -78,6 +81,7 @@ class FlightResult:
     takeoff_airfield: str | None = None  # within the airfield radius of the takeoff
     heights_used: bool = True  # False: altitude not checked or GPS datum unknown (ADR-0011)
     low_points_without_gps: int = 0  # climbs whose low point has no GPS height (not judged)
+    hops: list[Hop] = field(default_factory=list)  # glides from climb to climb after the start
 
 
 class NoFlightInLogError(ValueError):
@@ -143,6 +147,16 @@ def analyse_flight(
         elif low.utc_s not in seen:  # two climbs close together share one low point
             seen.add(low.utc_s)
             result.low_points.append(low)
+    result.hops = extract_hops(
+        flight_id=flight.flight_id,
+        day=flight.day,
+        fast=flight.fast,
+        start_utc_s=flight.start_utc_s,
+        climbs=result.climbs_after_release,
+        track=track,
+        gps=altitude.alt_gps_m_msl if result.heights_used else None,
+        path_points=settings.path_points,
+    )
     return result
 
 
@@ -179,8 +193,10 @@ def _flight_end(
         if home <= settings.airfield_radius_m:
             return None  # came home
         return Event(AIRFIELD_LANDING, flight.day, lat, lon, f"landed at {airfield.name}",
-                     place=airfield.name)  # fmt: skip
-    return Event(OUTLANDING, flight.day, lat, lon, _last_climb(climbs, track, landing, settings))
+                     place=airfield.name, utc_s=float(track.t_s[landing]),
+                     flight_id=flight.flight_id)  # fmt: skip
+    return Event(OUTLANDING, flight.day, lat, lon, _last_climb(climbs, track, landing, settings),
+                 utc_s=float(track.t_s[landing]), flight_id=flight.flight_id)  # fmt: skip
 
 
 def _last_climb(climbs: list[ClimbRow], track: Track, landing: int, settings: Settings) -> str:
@@ -234,6 +250,8 @@ def _engine_saves(
                 lat,
                 lon,
                 f"engine for {minutes:.0f} min, +{run.alt_end_m - run.alt_start_m:.0f} m",
+                utc_s=run.start_utc_s,
+                flight_id=flight.flight_id,
             )
         )
     return events
