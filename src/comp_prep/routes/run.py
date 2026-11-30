@@ -192,11 +192,16 @@ def run_routes(
         single_events=single,
         notes=list(lines),
     )
-    lines.append(f"Squares shown: traffic {len(maps.traffic)}, thermals {len(maps.thermals)} "
-                 f"(+{len(maps.thermals_before_start)} before the start)")  # fmt: skip
+    on_map = sum(t.flights >= settings.traffic_map_min_flights for t in maps.traffic)
+    dots = sum(t.flights >= settings.thermal_map_min_flights for t in maps.thermals)
+    lines.append(f"Squares: traffic {len(maps.traffic)} listed, {on_map} on the map "
+                 f"({settings.traffic_map_min_flights}+ flights); thermals {len(maps.thermals)} "
+                 f"listed, {dots} dots ({settings.thermal_map_min_flights}+ flights), "
+                 f"+{len(maps.thermals_before_start)} before the start")  # fmt: skip
     try:
         out.mkdir(parents=True, exist_ok=True)
-        write_kml(maps, grid, out / "routes.kml")
+        write_kml(maps, grid, out / "routes.kml", traffic_min=settings.traffic_map_min_flights,
+                  thermal_min=settings.thermal_map_min_flights)  # fmt: skip
         write_csvs(maps, grid, out)
         (out / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as error:

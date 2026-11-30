@@ -177,3 +177,7 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
 - First real run (547 flights): 11 field outlandings, 22 engine saves, 8 landings at other
   airfields, 1 low save; 53 flights without trusted heights (their low points not judged);
   5,146 climbs after the start, 2,062 before.
+- PO, 2026-11-30 (after looking at the first maps in Google Earth: "too busy"): on the map,
+  traffic only from 30 flights per square (see-through, yellow -> red); thermals as dots, light
+  blue (weak) -> purple (strong), off by default, from 5 flights, fewer in their own layer. The
+  CSV tables still list every square from 3 flights. Both thresholds are in the settings file.
