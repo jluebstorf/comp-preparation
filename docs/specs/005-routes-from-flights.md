@@ -51,16 +51,18 @@ shown next to them, labelled with the number of flights.
    Clusters (within 3 km) are counted and shown; one event on its own is shown smaller.
 4. **AC4 – Routes**
    The glides of 15 m flights (from the end of one climb to the start of the next) are grouped
-   by where they start and end (thermal areas from AC2, within 3 km) and their direction. A group
-   with at least 5 flights is a **route**. Each route shows: start area, end area, how many
+   by where they start and end (climb areas of 8 km radius built from the thermal squares of AC2;
+   PO, 2026-11-30) and their direction. A group with at least 5 flights on at least 3 different
+   days is a **route** (one day's gaggle is not a pattern; PO, 2026-11-30). Each route shows: start area, end area, how many
    flights and days, how many of them fast, the typical path (median track), typical start and
    arrival heights (GPS), and the share of pilots who reached the end without landing out.
 5. **AC5 – Heights per route (safety engine of spec 004)**
    For each route:
-   - **commit height** at its start: the height needed to glide along the typical path to the
-     best usable field within 3 km of the route's end (spec 004 assumptions: LS3 polar 20 %
+   - **commit height** at its start: the height needed to glide along the typical path and on
+     from its end to the best usable field, at any distance (PO, 2026-11-30: with 37 usable fields
+     none lies within 3 km of a route's end; the card names the field and its distance) (spec 004 assumptions: LS3 polar 20 %
      worse, headwind, 300 m arrival, 150 m above terrain all the way, 30 m GPS margin, no lift);
-     no usable field there → "no field at the end";
+     no usable field reachable from below the highest start height → "no field at the end";
    - **point of no return**: the last point on the path from which the start area's best usable
      field can still be reached;
    - **trap warning** when, of the pilots who flew the route, a large share (default ≥ 20 %, with
@@ -183,3 +185,8 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
   CSV tables still list every square from 3 flights. Both thresholds are in the settings file.
 - PO, 2026-11-30 (the map "looks like one route"): a faint layer for squares with 10-29 flights,
   off by default, so less-used routes can be switched on; the routes themselves come in step 2.
+- PO, 2026-11-30 (after the first routes on the real data: no usable field within 3 km of any of
+  95 route ends; 75 of them from a single day): the commit height goes to the best usable field
+  at any distance from the route's end; climb areas of 8 km radius; a route needs pilots on at
+  least 3 different days. First real run: 104 routes, 102 with a commit height (1,390-3,980 m,
+  median 2,220 m), 2 trap warnings (no field reachable from the end below 4,000 m).

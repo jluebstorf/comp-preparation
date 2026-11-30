@@ -32,6 +32,15 @@ class Settings:
     engine_min_s: float
     engine_min_gain_m: float
     cluster_m: float
+    area_radius_m: float
+    area_min_flights: int
+    route_min_flights: int
+    route_min_days: int
+    path_points: int
+    fields_near_m: float
+    trap_share: float
+    trap_min_cases: int
+    trap_after_m: float
 
 
 def _num(table: dict[str, object], key: str, low: float, high: float) -> float:
@@ -69,6 +78,7 @@ def read_settings(path: Path) -> Settings:
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"{path} cannot be read ({error})") from None
     grid, maps, danger = _table(data, "grid"), _table(data, "maps"), _table(data, "danger")
+    routes = _table(data, "routes")
     return Settings(
         square_km=_num(grid, "square_km", 0.25, 20),
         origin_lat=_num(grid, "origin_lat", -80, 80),
@@ -89,4 +99,13 @@ def read_settings(path: Path) -> Settings:
         engine_min_s=_num(danger, "engine_min_s", 0, 3600),
         engine_min_gain_m=_num(danger, "engine_min_gain_m", 0, 1000),
         cluster_m=_num(danger, "cluster_km", 0.5, 20) * 1000,
+        area_radius_m=_num(routes, "area_radius_km", 0.5, 20) * 1000,
+        area_min_flights=_int(routes, "area_min_flights", 1, 1000),
+        route_min_flights=_int(routes, "route_min_flights", 1, 1000),
+        route_min_days=_int(routes, "route_min_days", 1, 100),
+        path_points=_int(routes, "path_points", 3, 200),
+        fields_near_m=_num(routes, "fields_near_km", 0.5, 20) * 1000,
+        trap_share=_num(routes, "trap_share", 0.01, 1.0),
+        trap_min_cases=_int(routes, "trap_min_cases", 1, 100),
+        trap_after_m=_num(routes, "trap_after_km", 1, 100) * 1000,
     )

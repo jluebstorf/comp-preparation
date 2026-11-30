@@ -12,9 +12,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from comp_prep.geo.safety import SafeLandable
 from comp_prep.routes.flight import AIRFIELD_LANDING, ENGINE_SAVE, LOW_SAVE, OUTLANDING, Event
 from comp_prep.routes.grid import Grid
 from comp_prep.routes.maps import Cluster, ThermalSquare, TrafficSquare, danger_group
+from comp_prep.routes.routeview import RouteView
 
 # KML colours are aabbggrr.
 # Traffic: see-through yellow -> red bands (PO, 2026-11-30: the corridors must stand out).
@@ -25,6 +27,14 @@ THERMAL_BINS = [(2.5, "ff800080", "2.5 m/s or more"), (2.0, "ffd30094", "2.0-2.5
                 (1.5, "ffe22b8a", "1.5-2.0 m/s"), (1.0, "ffe16941", "1.0-1.5 m/s"),
                 (-99.0, "ffface87", "below 1.0 m/s")]  # fmt: skip
 QUIET_COLOUR = "40ffffff"  # faint white: routes flown by fewer pilots
+PNR_ICON = "http://maps.google.com/mapfiles/kml/shapes/forbidden.png"
+FIELD_ICON = "http://maps.google.com/mapfiles/kml/shapes/flag.png"
+FIELD_COLOURS = {
+    "green": "ff00c000",
+    "yellow": "ff00ffff",
+    "red": "ff0000ff",
+    "checked": "ffffffff",
+}
 DOT_ICON = "http://maps.google.com/mapfiles/kml/shapes/shaded_dot.png"
 DANGER_STYLE = {
     OUTLANDING: ("ff0000ff", "http://maps.google.com/mapfiles/kml/shapes/caution.png"),
@@ -47,6 +57,8 @@ class Maps:
     clusters: list[Cluster]
     single_events: list[Event]
     notes: list[str] = field(default_factory=list)  # what was analysed and left out
+    routes: list[RouteView] = field(default_factory=list)
+    assumptions: str = ""  # the safety assumptions behind every commit height
 
 
 def _hours(h: float) -> str:
@@ -184,6 +196,7 @@ def write_kml(
         + _folder("Thermals before the start", _thermal_items(grid, maps.thermals_before_start),
                   visible=False)
         + "".join(_danger_folders(maps))
+        + _route_folders(maps)
     )  # fmt: skip
     path.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">'
@@ -231,3 +244,139 @@ def write_csvs(maps: Maps, grid: Grid, out: Path) -> None:
             height = "" if e.height_m is None else f"{e.height_m:.0f}"
             w.writerow([kind, cluster, size, e.day, f"{e.lat_deg:.5f}", f"{e.lon_deg:.5f}",
                         height, e.detail])  # fmt: skip
+
+
+def _m(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:.0f} m"
+
+
+def field_text(f: SafeLandable) -> str:
+    extra = [w for w in f.warnings] + ([f.rating_note] if f.rating_note else [])
+    kind = f"{f.kind}{', emergency only (Kat C)' if f.emergency_only else ''}"
+    return (f"{f.name} ({kind}, {f.field_elevation_m:.0f} m, {f.basis})"
+            + (f" - caution: {'; '.join(extra)}" if extra else ""))  # fmt: skip
+
+
+def route_lines(v: RouteView, assumptions: str) -> list[str]:
+    r, h = v.route, v.heights
+    lines = [
+        f"{r.name}: {r.start.name} -> {r.end.name}, {r.length_m / 1000:.0f} km. {r.flights} "
+        f"flights on {r.days} days ({r.fast_flights} fast); {r.reached_share:.0%} of those who "
+        f"set off this way reached the end ({r.failed} landed out before it).",
+    ]
+    if h.commit_m_msl is None or h.commit_field is None:
+        lines.append(f"Commit height: none - {h.no_field_reason}.")
+    else:
+        km = (h.field_from_end_m or 0.0) / 1000
+        lines.append(f"Commit height at the start: {h.commit_m_msl:.0f} m (GPS), to "
+                     f"{field_text(h.commit_field)}, {km:.0f} km from the end; limited by "
+                     f"{h.limited_by}.")  # fmt: skip
+        if h.start_field is None:
+            lines.append("Point of no return: no usable field near the start area is in reach.")
+        elif h.pnr_whole_way:
+            lines.append(f"Point of no return: none - {h.start_field.name} stays in reach "
+                         "along the whole route from the commit height.")  # fmt: skip
+        elif h.pnr_along_m is None:
+            lines.append(f"Point of no return: at the start - from the commit height "
+                         f"{h.start_field.name} is not in reach.")  # fmt: skip
+        else:
+            lines.append(
+                f"Point of no return: {h.pnr_along_m / 1000:.0f} km from the start "
+                f"(back to {h.start_field.name}); after it you must reach the end."
+            )
+    if h.terrain_unknown:
+        lines.append("Note: a field was left out because the terrain on its way is unknown.")
+    lines.append(
+        f"Observed (other pilots, never a safety height): fast pilots left at "
+        f"{_m(v.fast_start.median_m_msl)} (median of {v.fast_start.flights}) and arrived at "
+        f"{_m(v.fast_arrival.median_m_msl)}; all pilots left at {_m(v.all_start.median_m_msl)} "
+        f"(median of {v.all_start.flights})."
+    )
+    if v.trap:
+        lines.append("TRAP WARNING: " + "; ".join(v.trap_reasons) + ".")
+    if h.fields_along:
+        lines.append("Usable fields along the route: "
+                     + "; ".join(field_text(f) for f in h.fields_along) + ".")  # fmt: skip
+    else:
+        lines.append("Usable fields along the route: none.")
+    if assumptions:
+        lines.append(f"Assumptions: {assumptions}")
+    return lines
+
+
+def _route_folders(maps: Maps) -> str:
+    if not maps.routes:
+        return ""
+    lines, labels, pnrs = [], [], []
+    fields: dict[tuple[str, str, str], tuple[SafeLandable, list[str]]] = {}
+    for v in maps.routes:
+        r, h = v.route, v.heights
+        style = "route_trap" if v.trap else "route"
+        desc = " ".join(route_lines(v, maps.assumptions))
+        coords = " ".join(f"{lon:.6f},{lat:.6f},0" for lat, lon in r.path)
+        lines.append(f"<Placemark><name>{r.name}</name><description>{html.escape(desc)}"
+                     f"</description><styleUrl>#{style}</styleUrl><LineString><tessellate>1"
+                     "</tessellate><altitudeMode>clampToGround</altitudeMode>"
+                     f"<coordinates>{coords}</coordinates></LineString></Placemark>")  # fmt: skip
+        height = "no field" if h.commit_m_msl is None else f"{h.commit_m_msl:.0f} m"
+        label = f"{r.name} {height}{' TRAP' if v.trap else ''}"
+        start = r.path[0]
+        labels.append(_point(*start, label, desc, f"{style}_label"))
+        if h.pnr_point is not None and not h.pnr_whole_way:
+            pnrs.append(_point(*h.pnr_point, f"{r.name} no return", desc, "pnr"))
+        roles = [(f, f"along {r.name}") for f in h.fields_along]
+        if h.commit_field is not None:
+            roles.append((h.commit_field, f"commit target of {r.name}"))
+        if h.start_field is not None and not h.pnr_whole_way:
+            roles.append((h.start_field, f"way back before {r.name}'s point of no return"))
+        for f, role in roles:
+            entry = fields.setdefault((f.source, f.name, f.code), (f, []))
+            if role not in entry[1]:
+                entry[1].append(role)
+    field_items = []
+    for f, names in fields.values():
+        colour = f.colour if f.colour in FIELD_COLOURS else "checked"
+        field_items.append(_point(f.lat_deg, f.lon_deg, f.name,
+                                  f"{field_text(f)}. Used as: {'; '.join(names)}.",
+                                  f"field_{colour}"))  # fmt: skip
+    traps = sum(v.trap for v in maps.routes)
+    return (
+        _folder(f"Routes: {len(maps.routes)} (orange = trap warning, {traps})", lines)
+        + _folder("Routes: numbers and commit heights (at the start)", labels)
+        + _folder("Routes: points of no return", pnrs)
+        + _folder(f"Usable fields of the routes: {len(field_items)}", field_items)
+    )
+
+
+def write_routes_csv(maps: Maps, path: Path) -> None:
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["route", "from_area", "to_area", "from_lat", "from_lon", "to_lat", "to_lon",
+                    "length_km", "flights", "days", "fast_flights", "reached_share",
+                    "commit_m_msl_gps", "commit_field", "commit_field_km_from_end",
+                    "commit_field_basis", "limited_by",
+                    "no_field_reason", "point_of_no_return_km", "back_to_field", "trap",
+                    "trap_reasons", "fast_start_median_m", "fast_start_flights",
+                    "fast_arrival_median_m", "all_start_median_m", "all_start_flights",
+                    "fields_along"])  # fmt: skip
+        for v in maps.routes:
+            r, h = v.route, v.heights
+            pnr = ("whole way" if h.pnr_whole_way else
+                   "" if h.pnr_along_m is None else f"{h.pnr_along_m / 1000:.1f}")  # fmt: skip
+            w.writerow([
+                r.name, r.start.name, r.end.name, f"{r.path[0][0]:.5f}", f"{r.path[0][1]:.5f}",
+                f"{r.path[-1][0]:.5f}", f"{r.path[-1][1]:.5f}", f"{r.length_m / 1000:.1f}",
+                r.flights, r.days, r.fast_flights, f"{r.reached_share:.2f}",
+                "" if h.commit_m_msl is None else f"{h.commit_m_msl:.0f}",
+                h.commit_field.name if h.commit_field else "",
+                "" if h.field_from_end_m is None else f"{h.field_from_end_m / 1000:.1f}",
+                h.commit_field.basis if h.commit_field else "", h.limited_by, h.no_field_reason,
+                pnr, h.start_field.name if h.start_field else "", "yes" if v.trap else "no",
+                "; ".join(v.trap_reasons), _csv_m(v.fast_start.median_m_msl), v.fast_start.flights,
+                _csv_m(v.fast_arrival.median_m_msl), _csv_m(v.all_start.median_m_msl),
+                v.all_start.flights, "; ".join(field_text(f) for f in h.fields_along),
+            ])  # fmt: skip
+
+
+def _csv_m(value: float | None) -> str:
+    return "" if value is None else f"{value:.0f}"

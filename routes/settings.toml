@@ -26,3 +26,14 @@ low_point_before_s = 120        # the lowest point is looked for this long befor
 engine_min_s = 60               # engine save: engine signal at least this long ...
 engine_min_gain_m = 50          # ... and gaining at least this much height (PO, 2026-11-30)
 cluster_km = 3.0                # events this close together form a cluster (AC3)
+
+[routes]
+area_radius_km = 8.0            # a climb area: climbs within this distance of its centre (PO)
+area_min_flights = 5            # climb areas need climbs from at least this many flights
+route_min_flights = 5           # a route: glides between two areas by at least this many (AC4)
+route_min_days = 3              # ... on at least this many different days (PO, 2026-11-30)
+path_points = 21                # points of each glide's path (typical path = median per point)
+fields_near_km = 3.0            # usable fields this close to the route's path are listed (AC6)
+trap_share = 0.20               # trap: this share of the route's pilots landed out after it ...
+trap_min_cases = 3              # ... with at least this many cases (AC5)
+trap_after_km = 20.0            # ... within this distance after the route's end

@@ -20,7 +20,7 @@ from comp_prep.cli import main
 from comp_prep.flights.igc import Track, read_track
 from comp_prep.flights.store import _SCHEMA as FLIGHTS_SCHEMA
 from comp_prep.geo.geometry import distance_m
-from comp_prep.geo.safety import AirfieldPosition, airfields_for_flight_ends
+from comp_prep.geo.safety import AirfieldPosition, airfields_for_flight_ends, file_sha256
 from comp_prep.geo.store import _SCHEMA as GEO_SCHEMA
 from comp_prep.geo.terrain import Terrain
 from comp_prep.routes.flight import (
@@ -233,7 +233,7 @@ def test_small_climbs_and_climbs_before_release_are_left_out(tmp_path: Path) -> 
 
 
 def _databases(
-    tmp_path: Path, built: Built, n: int = 3, *, two_classes: bool = False
+    tmp_path: Path, built: Built, n: int = 3, *, two_classes: bool = False, wind: bool = True
 ) -> tuple[Path, Path, Path, Path, Path]:
     """``n`` copies of the simulated flight: the first did not finish, the others finished
     (speeds 100, 120, ...). ``two_classes``: the first is also scored in a second class, where
@@ -244,6 +244,9 @@ def _databases(
     flights_db, catalogue_db, geo_db = (tmp_path / n for n in ("f.duckdb", "c.duckdb", "g.duckdb"))
     with duckdb.connect(str(flights_db)) as con:
         con.execute(FLIGHTS_SCHEMA)
+        if wind:
+            con.execute("INSERT INTO day_wind (day, band_low_m, window_start_local_h, wind_kmh, "
+                        "weak) VALUES (?, 1500, 14, 20.0, false)", [DAY])  # fmt: skip
         for i in range(n):
             fid, file = f"c|{i}|X{i}", f"c/f{i}.igc"
             (inbox / file).write_text(log, encoding="latin-1")
@@ -272,8 +275,12 @@ def _databases(
             con.execute("INSERT INTO results (flight_id, class_slug, day, status, speed_kmh, "
                         "start_time) VALUES ('c|0|X0', 'unificata', ?, 'finished', 90, "
                         "'13:05:00')", [DAY])  # fmt: skip
+    checked = tmp_path / "checked.csv"
+    checked.write_text("name,checked\nFIELD,yes\n", encoding="utf-8")
     with duckdb.connect(str(geo_db)) as con:
         con.execute(GEO_SCHEMA)
+        con.execute("INSERT INTO sources VALUES ('checked list', ?, ?)",
+                    [str(checked), file_sha256(checked)])  # fmt: skip
         con.execute("INSERT INTO waypoints (name, kind, landable, lat_deg, lon_deg, "
                     "finding_kinds, source) VALUES ('RIETI', 'airfield (grass)', true, ?, ?, "
                     "[], 'organisers'), ('FAR', 'airfield (grass)', true, 10.0, 10.0, "
@@ -306,16 +313,22 @@ def test_routes_command_writes_the_maps_without_names_or_flight_ids(
                         .replace("min_flights_shown = 3", "min_flights_shown = 1"),
                         encoding="utf-8")  # fmt: skip
 
-    code = run_routes(settings_path=settings, flights_db=flights_db, catalogue_db=catalogue_db,
+    code = run_routes(
+        safety_settings_path=ROOT / "sections" / "assumptions.toml",
+        checked_path=tmp_path / "checked.csv",
+        settings_path=settings, flights_db=flights_db, catalogue_db=catalogue_db,
                       geo_db=geo_db, inbox=inbox, terrain_dir=terrain_dir, out=out)  # fmt: skip
 
     printed = capsys.readouterr().out
     assert code == 0, printed
     assert "Flights: 3 15 m flights, 3 analysed (1 fast, 2 finished)" in printed
     assert "Outlandings: 1 in a field, 0 engine save(s); 0 landed at another airfield" in printed
-    assert "Routes: not yet" in printed
+    assert "Routes: 0 between" in printed  # one climb per flight: no glide from climb to climb
     files = {p.name: p.read_text(encoding="utf-8") for p in out.iterdir()}
-    assert set(files) == {"routes.kml", "traffic.csv", "thermals.csv", "danger.csv", "summary.txt"}
+    assert set(files) == {
+        "routes.kml", "traffic.csv", "thermals.csv", "danger.csv", "summary.txt", "routes.csv"
+    }  # fmt: skip
+    assert files["routes.csv"].startswith("route,from_area,to_area")
     for text in [*files.values(), printed]:
         assert "Secret Name" not in text and "ZZ9" not in text and "c|0|X0" not in text
         assert "f0.igc" not in text
@@ -341,7 +354,10 @@ def test_flight_scored_in_two_classes_counts_once_finished_with_its_earliest_sta
     assert len(flights) == 3 and first.finished and first.fast  # alone (fastest) in its 2nd class
     assert first.start_utc_s == 11 * 3600 + 5 * 60  # 13:05 local, the earlier of the two
 
-    code = run_routes(settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
+    code = run_routes(
+        safety_settings_path=ROOT / "sections" / "assumptions.toml",
+        checked_path=tmp_path / "checked.csv",
+        settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
                       catalogue_db=catalogue_db, geo_db=geo_db, inbox=inbox,
                       terrain_dir=terrain_dir, out=tmp_path / "routes")  # fmt: skip
 
@@ -357,7 +373,10 @@ def test_routes_command_reports_missing_logs_and_exits_with_1(
     built = _build(tmp_path)
     flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built, n=6)
     (inbox / "c" / "f1.igc").unlink()
-    code = run_routes(settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
+    code = run_routes(
+        safety_settings_path=ROOT / "sections" / "assumptions.toml",
+        checked_path=tmp_path / "checked.csv",
+        settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
                       catalogue_db=catalogue_db, geo_db=geo_db, inbox=inbox,
                       terrain_dir=terrain_dir, out=tmp_path / "routes")  # fmt: skip
     assert code == 1
@@ -375,7 +394,10 @@ def test_too_many_unusable_flights_stop_the_run_and_keep_the_old_maps(
     (out / "routes.kml").write_text("old", encoding="utf-8")
     (inbox / "c" / "f1.igc").unlink()  # 1 of 3: more than 20 %
 
-    code = run_routes(settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
+    code = run_routes(
+        safety_settings_path=ROOT / "sections" / "assumptions.toml",
+        checked_path=tmp_path / "checked.csv",
+        settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
                       catalogue_db=catalogue_db, geo_db=geo_db, inbox=inbox,
                       terrain_dir=terrain_dir, out=out)  # fmt: skip
 
@@ -390,7 +412,9 @@ def test_routes_command_stops_clearly_without_databases(
 ) -> None:
     built = _build(tmp_path)
     flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built)
-    kwargs = {"settings_path": ROOT / "routes" / "settings.toml", "flights_db": flights_db,
+    kwargs = {"safety_settings_path": ROOT / "sections" / "assumptions.toml",
+              "checked_path": tmp_path / "checked.csv",
+              "settings_path": ROOT / "routes" / "settings.toml", "flights_db": flights_db,
               "catalogue_db": catalogue_db, "geo_db": geo_db, "inbox": inbox,
               "terrain_dir": terrain_dir, "out": tmp_path / "routes"}  # fmt: skip
     assert run_routes(**{**kwargs, "flights_db": tmp_path / "none.duckdb"}) == 2
@@ -407,3 +431,44 @@ def test_routes_command_refuses_to_write_outside_data(
     assert main(["routes", "--out", str(tmp_path / "elsewhere")]) == 2
     assert main(["routes", "--out", "data/inbox/x"]) == 2
     assert "Refusing to write outside data/" in capsys.readouterr().out
+
+
+def test_routes_without_wind_data_warn_and_exit_with_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _build(tmp_path)
+    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built, wind=False)
+    code = run_routes(
+        safety_settings_path=ROOT / "sections" / "assumptions.toml",
+        checked_path=tmp_path / "checked.csv",
+        settings_path=ROOT / "routes" / "settings.toml",
+        flights_db=flights_db,
+        catalogue_db=catalogue_db,
+        geo_db=geo_db,
+        inbox=inbox,
+        terrain_dir=terrain_dir,
+        out=tmp_path / "routes",
+    )
+    assert code == 1
+    assert "WARNING: headwind is only the minimum" in capsys.readouterr().out
+
+
+def test_routes_refuse_a_changed_checked_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _build(tmp_path)
+    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built)
+    (tmp_path / "checked.csv").write_text("name,checked\nFIELD,no\n", encoding="utf-8")
+    code = run_routes(
+        safety_settings_path=ROOT / "sections" / "assumptions.toml",
+        checked_path=tmp_path / "checked.csv",
+        settings_path=ROOT / "routes" / "settings.toml",
+        flights_db=flights_db,
+        catalogue_db=catalogue_db,
+        geo_db=geo_db,
+        inbox=inbox,
+        terrain_dir=terrain_dir,
+        out=tmp_path / "routes",
+    )
+    assert code == 2
+    assert "changed since the last run" in capsys.readouterr().out

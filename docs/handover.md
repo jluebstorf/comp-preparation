@@ -42,3 +42,7 @@ PO's Mac, ADR-0007). Work continues in a Claude Code session running on the Mac,
   `landables_for_safety`), point of no return, trap warning, fields along each route. Put the
   commit-height code in its own module (not on ADR-0012's allowed list); split `run_routes`
   first (B-042). Reuse the single pass over the logs.
+- **Step 2 built** (same branch, 2026-11-30): routes between 8 km climb areas (5+ flights, 3+
+  days), commit height to the best usable field at any distance (PO decisions), point of no
+  return, trap warning, fields. First run: 104 routes, 102 with a commit height. Next: the
+  kneeboard map (B-038) and the PO's field pass (B-034, more usable fields = lower commit heights).

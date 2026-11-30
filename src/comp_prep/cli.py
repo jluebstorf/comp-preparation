@@ -96,11 +96,23 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"your list of checked landable fields (default: {CHECKED_LIST})",
     )
     routes = commands.add_parser(
-        "routes", help="traffic, thermal and danger maps from the 15 m flights (spec 005)"
+        "routes", help="maps and routes with commit heights from the 15 m flights (spec 005)"
     )
     routes.add_argument("inbox", nargs="?", type=Path, default=DATA_DIR / "inbox")
     routes.add_argument("--out", type=Path, default=DATA_DIR / "routes")
     routes.add_argument("--settings", type=Path, default=ROUTES_DIR / "settings.toml")
+    routes.add_argument(
+        "--assumptions",
+        type=Path,
+        default=SECTIONS_DIR / "assumptions.toml",
+        help="safety assumptions for commit heights (same as the cards)",
+    )
+    routes.add_argument(
+        "--checked",
+        type=Path,
+        default=CHECKED_LIST,
+        help=f"your list of checked landable fields (default: {CHECKED_LIST})",
+    )
     return parser
 
 
@@ -288,6 +300,8 @@ def run_routes_command(args: argparse.Namespace) -> int:
         inbox=args.inbox,
         terrain_dir=DATA_DIR / "terrain",
         out=args.out,
+        safety_settings_path=args.assumptions,
+        checked_path=args.checked,
     )
 
 
