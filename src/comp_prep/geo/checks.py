@@ -16,9 +16,9 @@ from comp_prep.geo.terrain import Terrain
 # Rieti airfield (LIQN), from the organisers' finish point.
 RIETI_LAT = 42 + 25.782 / 60
 RIETI_LON = 12 + 50.934 / 60
-# Confirmed by the PO (spec 003): 250 km. The organisers' area reaches ~390 km, so real points in
-# the far south are flagged (and blocked) until the PO decides on 500 km (spec 003, open question).
-MAX_DISTANCE_FROM_RIETI_M = 250_000.0
+# PO, 2026-11-30 (spec 003): 500 km. A typo catcher that also bounds the terrain download; the
+# organisers' area reaches ~390 km from Rieti, "P AliTuscia" (945 km) is still caught.
+MAX_DISTANCE_FROM_RIETI_M = 500_000.0
 DUPLICATE_DISTANCE_M = 200.0
 ELEVATION_TOLERANCE_M = 50.0
 

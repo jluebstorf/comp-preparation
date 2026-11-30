@@ -578,7 +578,8 @@ def test_arc_by_angles_runs_the_chosen_way_round() -> None:
 
 SEA_FIELD = '"SEAFIELD",SEA,,4230.000N,01130.000E,0m,3,90,300m,,'  # tile N42 E011: not listed
 EAST_FIELD = '"EASTFIELD",EAST,,4230.000N,01330.000E,400m,3,90,300m,,'  # tile N42 E013: broken
-FAR_FIELD = '"FARFIELD",FAR,,4030.000N,01530.000E,400m,3,90,300m,,'  # ~300 km from Rieti
+FAR_FIELD = '"FARFIELD",FAR,,4030.000N,00630.000E,400m,3,90,300m,,'  # ~560 km from Rieti
+NEAR_SOUTH = '"SOUTHFIELD",SOUTH,,4030.000N,01530.000E,400m,3,90,300m,,'  # ~300 km: plausible
 
 
 def _write_cup(inbox: Path, *lines: str) -> None:
@@ -623,11 +624,12 @@ def test_field_to_be_checked_again_is_never_used(tmp_path: Path, inbox: Path) ->
     assert ",re-check," in (tmp_path / "landables" / "checked.csv").read_text("utf-8-sig")
 
 
-def test_position_beyond_the_confirmed_250_km_is_impossible(tmp_path: Path) -> None:
+def test_position_beyond_500_km_is_impossible_but_300_km_is_not(tmp_path: Path) -> None:
     terrain = _terrain(tmp_path, FakeHost({}), [])
-    (point,) = check_points(parse_cup(cup(FAR_FIELD)).waypoints, terrain)
-    assert point.findings[0].kind == IMPOSSIBLE
-    assert "limit 250 km" in point.findings[0].reason
+    far, south = check_points(parse_cup(cup(FAR_FIELD, NEAR_SOUTH)).waypoints, terrain)
+    assert far.findings[0].kind == IMPOSSIBLE
+    assert "limit 500 km" in far.findings[0].reason
+    assert IMPOSSIBLE not in south.kinds
 
 
 def test_unclosed_quote_is_reported_instead_of_swallowing_the_next_line() -> None:
