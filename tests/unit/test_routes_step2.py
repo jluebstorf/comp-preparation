@@ -356,7 +356,13 @@ def test_hops_need_a_known_start_and_heights_from_trusted_logs() -> None:
 def test_route_appears_in_kml_and_csv_with_commit_height_return_point_and_fields(
     tmp_path: Path,
 ) -> None:
-    from comp_prep.routes.output import Maps, route_lines, write_kml, write_routes_csv
+    from comp_prep.routes.output import (
+        Maps,
+        route_lines,
+        used_styles_are_defined,
+        write_kml,
+        write_routes_csv,
+    )
 
     days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
     hops = [_hop(f"SECRETID{i}", d, fast=i < 3) for i, d in enumerate(days)]
@@ -371,6 +377,7 @@ def test_route_appears_in_kml_and_csv_with_commit_height_return_point_and_fields
     write_routes_csv(maps, tmp_path / "routes.csv")
 
     kml = (tmp_path / "r.kml").read_text(encoding="utf-8")
+    assert used_styles_are_defined(kml) == set()  # else Google Earth shows plain yellow pins
     height = f"{view.heights.commit_m_msl:.0f} m"
     assert f"<name>R1 {height}</name>" in kml and "R1 no return" in kml
     assert "<name>TARGET</name>" in kml and "#field_green" in kml
@@ -479,3 +486,20 @@ def test_engine_run_inside_a_glide_is_not_reaching_the_end() -> None:
     (route,) = _routes(hops, [engine])
     assert route.flights == 5 and "f5" not in {h.flight_id for h in route.hops}
     assert route.failed == 1 and route.reached_share == pytest.approx(5 / 6)
+
+
+def test_only_busy_routes_are_on_the_map_at_first(tmp_path: Path) -> None:
+    from comp_prep.routes.output import Maps, used_styles_are_defined, write_kml
+
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)])  # 5 flights
+    view = route_view(route, _heights(list(route.path), [_field("T", _east(2_000, B))]),
+                      _routes_settings())  # fmt: skip
+    for minimum, shown in ((10, False), (5, True)):
+        maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=[],
+                    single_events=[], routes=[view], route_map_min=minimum)  # fmt: skip
+        write_kml(maps, Grid.from_settings(_routes_settings()), tmp_path / "r.kml",
+                  traffic_min=30, thermal_min=5)  # fmt: skip
+        kml = (tmp_path / "r.kml").read_text(encoding="utf-8")
+        assert used_styles_are_defined(kml) == set()
+        line = kml[kml.index("<Placemark><name>R1</name>") :]
+        assert line.startswith(f"<Placemark><name>R1</name><visibility>{int(shown)}</visibility>")

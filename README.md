@@ -260,7 +260,10 @@ above sea level and only come from logs with a checked altitude (ADR-0011). The 
 for sharing.
 
 **Routes** (layer "Routes", cyan; orange = trap warning): glides between two climb areas (8 km)
-that at least 5 pilots flew on at least 3 different days. Click a route or its label for:
+that at least 5 pilots flew on at least 3 different days. Routes flown by 10 or more pilots are
+shown at first; the others are in the layer "more routes" (off). The label (a quarter of the way
+along the route) gives the route number and the commit height **at its start**. Points of no
+return are a layer of their own (off). Click a route or its label for:
 - **commit height** at its start (GPS): calculated like the cards (LS3 polar 20 % worse,
   headwind, 300 m above the field, 150 m above the terrain, 30 m GPS margin, no lift) along the
   typical path and on to the best usable field (checked by you), at any distance; the field and

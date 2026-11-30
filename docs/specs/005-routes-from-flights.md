@@ -207,3 +207,7 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
 - **Observed heights**: medians from fewer than 3 flights are shown as "too few".
 - **Point of no return**: from the unrounded commit height, no lift, back to the start area's
   best usable field; unknown terrain on the way back counts as out of reach.
+- PO, 2026-11-30 (screenshot of the routes in Google Earth: unreadable, plain pins): routes with
+  10+ pilots shown at first, the rest and the points of no return in layers that start off;
+  labels a quarter of the way along each route; a test now checks that every map symbol is
+  defined (the route, field and point-of-no-return symbols were missing from the file).
