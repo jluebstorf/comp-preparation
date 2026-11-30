@@ -12,6 +12,7 @@ import csv
 import io
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -108,7 +109,10 @@ def parse_length_m(text: str, default_unit: str = "m") -> float | None:
 
 def read_cup(path: Path) -> CupFile:
     if path.suffix.lower() == ".cupx":
-        return parse_cup(_points_from_cupx(path).decode("utf-8-sig", errors="replace"))
+        try:
+            return parse_cup(_points_from_cupx(path).decode("utf-8-sig", errors="replace"))
+        except CupError as error:
+            raise CupError(f"{path.name}: {error}") from None
     size = path.stat().st_size
     if size > MAX_FILE_BYTES:
         raise CupError(f"{path.name} is {size} bytes; more than {MAX_FILE_BYTES} is not expected")
@@ -118,19 +122,24 @@ def read_cup(path: Path) -> CupFile:
 
 def _points_from_cupx(path: Path) -> bytes:
     """The ``POINTS.CUP`` inside a .cupx (the pictures are not read)."""
+    again = "download the catalogue again, or choose another file with --ratings"
+    too_big = f"its POINTS.CUP is larger than {MAX_FILE_BYTES // 1_000_000} MB; {again}"
     try:
         with zipfile.ZipFile(path) as archive:
             members = [i for i in archive.infolist() if i.filename.upper() == "POINTS.CUP"]
             if len(members) != 1:
-                raise CupError(f"{path.name} has no single POINTS.CUP inside")
+                found = "no" if not members else f"{len(members)}"
+                raise CupError(f"has {found} POINTS.CUP inside (exactly one expected); {again}")
             if members[0].file_size > MAX_FILE_BYTES:
-                raise CupError(f"POINTS.CUP in {path.name} is larger than {MAX_FILE_BYTES} bytes")
+                raise CupError(too_big)
             with archive.open(members[0]) as member:
                 data = member.read(MAX_FILE_BYTES + 1)
-    except zipfile.BadZipFile as error:
-        raise CupError(f"{path.name} is not a readable .cupx ({error})") from None
+    except (zipfile.BadZipFile, zlib.error, EOFError) as error:
+        raise CupError(f"is damaged and cannot be read ({error}); {again}") from None
+    except (RuntimeError, NotImplementedError) as error:  # encrypted, unsupported compression
+        raise CupError(f"cannot be opened ({error}); {again}") from None
     if len(data) > MAX_FILE_BYTES:
-        raise CupError(f"POINTS.CUP in {path.name} is larger than {MAX_FILE_BYTES} bytes")
+        raise CupError(too_big)
     return data
 
 

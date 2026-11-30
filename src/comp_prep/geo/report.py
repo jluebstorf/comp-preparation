@@ -154,7 +154,7 @@ def _ref(level: object) -> str:
 
 
 def rating_lines(
-    path: Path | None, rated: Ratings, matched: Matched, usable: dict[str, int]
+    path: Path | None, rated: Ratings, matched: Matched, usable: dict[str, int] | None
 ) -> list[str]:
     """Summary of the streckenflug.at ratings and of the fields usable for safety (AC9-AC11)."""
     if path is None:
@@ -174,6 +174,9 @@ def rating_lines(
         if rated.problems:
             lines.append(f"    {len(rated.problems)} catalogue line(s) could not be used:")
             lines += [f"    - line {n}: {reason}" for n, reason in rated.problems]
+    if usable is None:
+        lines.append("  Usable for safety heights: UNKNOWN (see the message above)")
+        return lines
     total = sum(usable.values())
     detail = ", ".join(f"{k} {v}" for k, v in sorted(usable.items()))
     lines.append(f"  Usable for safety heights: {total}" + (f" ({detail})" if detail else ""))

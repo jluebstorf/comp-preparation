@@ -54,6 +54,9 @@ Thumbs.db
 /data/inbox/*/pages/*
 !/data/inbox/*/pages/*.html
 !/data/inbox/*/pages/*.htm
+# streckenflug.at catalogue: private use only, never committed (ADR-0010), not even downloads/.
+/data/inbox/streckenflug-*/
+*.cupx
 *.igc
 *.IGC
 *.nmea

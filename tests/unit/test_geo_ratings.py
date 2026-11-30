@@ -16,7 +16,7 @@ from comp_prep.geo.checks import (
     RATING_UNCONFIRMED,
     check_points,
 )
-from comp_prep.geo.cup import CupError, parse_cup, read_cup
+from comp_prep.geo.cup import CupError, CupFile, parse_cup, read_cup
 from comp_prep.geo.ratings import attach, read_ratings
 from comp_prep.geo.run import GeoInputError, find_ratings, run_geo
 from comp_prep.geo.safety import CHECKED_BY_PO, SafeLandable, landables_for_safety
@@ -101,7 +101,7 @@ def _mark(tmp_path: Path, name: str, value: str) -> None:
 def test_catalogue_name_gives_category_year_and_clean_name() -> None:
     fields = parse_cup(_catalogue(_catalogue_line("Alanno (Kat A 2021)", NEAR))).waypoints
 
-    rated = read_ratings(fields)
+    rated = read_ratings(CupFile(fields, []))
 
     assert rated.problems == []
     (rating,) = rated.ratings
@@ -118,7 +118,7 @@ def test_catalogue_name_without_category_or_landable_type_is_reported_with_its_l
         )
     ).waypoints
 
-    rated = read_ratings(fields)
+    rated = read_ratings(CupFile(fields, []))
 
     assert rated.ratings == []
     assert [line for line, _ in rated.problems] == [2, 3, 4]
@@ -141,9 +141,9 @@ def test_cupx_without_points_file_or_not_a_zip_is_an_error(tmp_path: Path) -> No
     broken = tmp_path / "broken.cupx"
     broken.write_bytes(b"not a zip")
 
-    with pytest.raises(CupError, match=r"no single POINTS\.CUP"):
+    with pytest.raises(CupError, match=r"has no POINTS\.CUP inside"):
         read_cup(empty)
-    with pytest.raises(CupError, match="not a readable"):
+    with pytest.raises(CupError, match="is damaged"):
         read_cup(broken)
 
 
@@ -185,7 +185,7 @@ def test_organisers_field_takes_the_nearest_rating_within_300_m() -> None:
                 _catalogue_line("Far (Kat B 2021)", "4230.150N"),  # 278 m
                 _catalogue_line("Near (Kat A 2021)", NEAR),  # 185 m
             )
-        ).waypoints
+        )
     ).ratings
 
     matched = attach(organisers, ratings)
@@ -193,7 +193,7 @@ def test_organisers_field_takes_the_nearest_rating_within_300_m() -> None:
     assert matched.rating[1].field.name == "Near"  # FIELD
     # The farther one is not lost: it becomes a field of its own, flagged as a possible match.
     assert [w.name for w in matched.waypoints] == ["HOME", "FIELD", "001TP", "Far"]
-    assert matched.possible_match[3][0] == "FIELD"
+    assert "'FIELD'" in matched.possible_match[3]
 
 
 def test_catalogue_field_beyond_300_m_is_added_and_within_1_km_flagged(
@@ -222,7 +222,7 @@ def test_same_name_in_both_sources_is_not_a_duplicate_but_twice_in_the_catalogue
                 _catalogue_line("Twin (Kat A 2021)", "4235.000N"),
                 _catalogue_line("Twin (Kat A 2019)", "4237.000N"),
             )
-        ).waypoints
+        )
     ).ratings
     matched = attach(organisers, ratings)
     points = check_points(matched.waypoints, Terrain(Path("/nonexistent")))
@@ -374,3 +374,87 @@ def test_unreadable_catalogue_line_makes_the_run_report_a_problem(
 
     assert _run(tmp_path, inbox) == 1
     assert "1 catalogue line(s) could not be used" in capsys.readouterr().out
+
+
+# --- Review round 1 ------------------------------------------------------------------------
+
+
+def test_one_rating_goes_to_one_organisers_field_only(tmp_path: Path, inbox: Path) -> None:
+    # Two organisers' fields 463 m apart (not duplicates); one catalogue field 185 m from FIELD
+    # and 278 m from NORTH. Only the nearer field may take the club's rating.
+    north = '"NORTH",NORTH,,4230.250N,01230.000E,400.0m,3,90,300.0m,,'
+    (inbox / "cim-2026" / "downloads" / "TP.cup").write_text(
+        cup(HOME, FIELD, north, TP), encoding="utf-8"
+    )
+    _write_catalogue(inbox, _catalogue_line("Campo (Kat A 2021)", NEAR))
+
+    _run(tmp_path, inbox)
+
+    assert set(_safe(tmp_path)) == {"FIELD"}
+    rows = (tmp_path / "data/geo/suspicious-fields.csv").read_text("utf-8-sig").splitlines()
+    north_row = next(r for r in rows if ",NORTH," in r)
+    assert POSSIBLE_MATCH in north_row and "has no rating" in north_row
+
+
+def test_unreadable_catalogue_line_is_reported_with_its_line_number(
+    tmp_path: Path, inbox: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = _catalogue_line("Broken (Kat A 2021)", "4299.000N")  # minutes >= 60
+    _write_catalogue(inbox, _catalogue_line("Campo (Kat A 2021)", NEAR), bad)
+
+    assert _run(tmp_path, inbox) == 1
+
+    out = capsys.readouterr().out
+    assert "1 catalogue line(s) could not be used" in out and "line 3:" in out
+    assert set(_safe(tmp_path)) == {"FIELD"}
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        ("encrypted", "cannot be opened"),
+        ("two", "has 2 POINTS.CUP"),
+        ("damaged", "is damaged"),
+    ],
+)
+def test_damaged_or_encrypted_cupx_gives_a_clear_error(
+    tmp_path: Path, make: str, message: str
+) -> None:
+    path = tmp_path / "x.cupx"
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("POINTS.CUP", _catalogue(_catalogue_line("A (Kat A 2021)", NEAR)) * 50)
+    data = bytearray(buffer.getvalue())
+    if make == "two":
+        two = io.BytesIO()
+        with zipfile.ZipFile(two, "w") as archive:
+            archive.writestr("POINTS.CUP", "a")
+            archive.writestr("points.cup", "b")
+        data = bytearray(two.getvalue())
+    elif make == "encrypted":
+        data[6] |= 0x01  # local header: "encrypted" flag
+        central = data.rfind(b"PK\x01\x02")
+        data[central + 8] |= 0x01  # central directory: "encrypted" flag
+    else:
+        start = 30 + len("POINTS.CUP")
+        data[start + 5 : start + 25] = b"\x00" * 20  # garble the compressed data
+    path.write_bytes(bytes(data))
+
+    with pytest.raises(CupError, match=message):
+        read_cup(path)
+
+
+def test_failure_to_count_usable_fields_is_unknown_not_zero(
+    tmp_path: Path, inbox: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import comp_prep.geo.run as run_module
+    from comp_prep.geo.safety import StaleDatabaseError
+
+    def stale(*_: object) -> list[SafeLandable]:
+        raise StaleDatabaseError("checked list changed")
+
+    monkeypatch.setattr(run_module, "landables_for_safety", stale)
+
+    assert _run(tmp_path, inbox) == 1
+    out = capsys.readouterr().out
+    assert "Usable for safety heights: UNKNOWN" in out and "Usable for safety heights: 0" not in out

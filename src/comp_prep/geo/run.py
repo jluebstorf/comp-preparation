@@ -30,7 +30,12 @@ from comp_prep.geo.geometry import distance_m
 from comp_prep.geo.openair import OpenAirError, read_openair
 from comp_prep.geo.ratings import Ratings, attach, read_ratings
 from comp_prep.geo.report import rating_lines, summary_lines, write_suspicious
-from comp_prep.geo.safety import StaleDatabaseError, file_sha256, landables_for_safety
+from comp_prep.geo.safety import (
+    CHECKED_BY_PO,
+    StaleDatabaseError,
+    file_sha256,
+    landables_for_safety,
+)
 from comp_prep.geo.store import Source, write_geo
 from comp_prep.geo.terrain import Fetch, Terrain, TerrainError, fetch_https, tiles_for_box
 
@@ -140,7 +145,7 @@ def run_geo(
         cup_path, airspace_path = inputs.cup, inputs.airspace
         waypoints = read_cup(cup_path)
         ratings_path = ratings or find_ratings(inbox)
-        rated = read_ratings(read_cup(ratings_path).waypoints) if ratings_path else Ratings([], [])
+        rated = read_ratings(read_cup(ratings_path)) if ratings_path else Ratings([], [])
         airspace_file = read_openair(airspace_path)
         list_existed = checked_path.exists()
         existing = read_checked_list(checked_path)
@@ -205,7 +210,8 @@ def run_geo(
     ):
         print(line)
     print(f"Waypoints from {cup_path.name}")
-    for line in rating_lines(ratings_path, rated, matched, _usable(out, checked_path)):
+    usable = _usable(out, checked_path)
+    for line in rating_lines(ratings_path, rated, matched, usable):
         print(line)
     state = "created new" if not list_existed else "updated" if changed else "unchanged"
     print(f"Checked list read and written: {checked_path.resolve()} ({state})")
@@ -218,18 +224,25 @@ def run_geo(
         )
     print(f"Database: {out / 'geo.duckdb'}; suspicious fields: {out / 'suspicious-fields.html'}")
     problems = load.failed or airspace_file.problems or waypoints.problems or rated.problems
-    return 1 if problems else 0
+    return 1 if problems or usable is None else 0
 
 
-def _usable(out: Path, checked_path: Path) -> dict[str, int]:
-    """How many fields the safety function returns now, by basis (for the summary)."""
+def _usable(out: Path, checked_path: Path) -> dict[str, int] | None:
+    """How many fields the safety function returns now, by basis (None: could not be counted).
+
+    Only "the files changed meanwhile" is caught; any other error in the safety function is a
+    bug and stops the run loudly.
+    """
     try:
         safe = landables_for_safety(out / "geo.duckdb", checked_path)
-    except (StaleDatabaseError, duckdb.Error) as error:
-        print(f"Could not count the usable fields ({error}).")
-        return {}
+    except (StaleDatabaseError, duckdb.IOException) as error:
+        print(
+            f"Could not count the usable fields ({error}). Run `comp-prep geo` again; if this "
+            "repeats, report this message."
+        )
+        return None
     counts: dict[str, int] = {}
     for field in safe:
-        key = "checked by you" if field.basis == "checked by you" else f"rated {field.colour}"
+        key = CHECKED_BY_PO if field.basis == CHECKED_BY_PO else f"rated {field.colour}"
         counts[key] = counts.get(key, 0) + 1
     return counts

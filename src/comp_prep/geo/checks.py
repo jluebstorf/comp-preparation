@@ -222,10 +222,12 @@ def apply_ratings(points: list[CheckedPoint], matched: Matched) -> list[CheckedP
     result = []
     for i, point in enumerate(points):
         rating = matched.rating.get(i)
-        if rating is None:
-            result.append(point)
-            continue
         findings = list(point.findings)
+        if i in matched.possible_match:
+            findings.append(Finding(POSSIBLE_MATCH, matched.possible_match[i]))
+        if rating is None:
+            result.append(replace(point, findings=findings))
+            continue
         stated = rating.field.elevation_m
         if point.terrain_m is None or stated is None:
             findings.append(
@@ -242,11 +244,6 @@ def apply_ratings(points: list[CheckedPoint], matched: Matched) -> list[CheckedP
         if rating.year < OLD_BEFORE_YEAR:
             findings.append(
                 Finding(OLD_RATING, f"rated in {rating.year}; the field may have changed")
-            )
-        if i in matched.possible_match:
-            name, gap_m = matched.possible_match[i]
-            findings.append(
-                Finding(POSSIBLE_MATCH, f"organisers' field '{name}' is {gap_m:.0f} m away")
             )
         result.append(replace(point, findings=findings, rating=rating))
     return result

@@ -39,7 +39,8 @@ has no blocking finding, a known terrain height, the PO has not marked it `unusa
    never a planned destination).
 
 Further rules (PO, 2026-11-30):
-- An organisers' field takes the rating of the nearest catalogue field within 300 m. A catalogue
+- An organisers' field takes the rating of the nearest catalogue field within 300 m, one to one
+  (a rating is never shared by two organisers' fields; review round 1, before this ADR shipped). A catalogue
   field that no organisers' field takes is added as a landable field of its own; if an organisers'
   field lies 300 m to 1 km away, it is flagged "possible match" for the PO to look at.
 - Ratings older than 2015 are used, with the finding "old rating" and the year shown.
@@ -55,7 +56,10 @@ Further rules (PO, 2026-11-30):
   rating) and its rating colour; the guardrail test is unchanged (the filter stays in one
   function).
 - The catalogue file stays in `data/inbox/streckenflug-*/` (git-ignored) because of its terms; it
-  is never committed and never part of an export for others.
+  is never committed and never part of an export for others. Enforced by `.gitignore`
+  (`/data/inbox/streckenflug-*/`, `*.cupx`) and by the guardrail
+  `tests/guardrails/test_no_flight_data_in_git.py`, which this ADR extends (review round 1,
+  before it shipped): no `.cupx` and no `streckenflug-*/` path is ever tracked.
 - Catalogue-only fields are not yet in `landables/checked.csv`, so the PO cannot veto them yet;
   that comes with the manual pass before the competition (backlog B-034).
 - `.claude/rules/python-src.md` ("only landables the PO has marked as verified") is updated to

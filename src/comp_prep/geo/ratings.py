@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 
-from comp_prep.geo.cup import Waypoint
+from comp_prep.geo.cup import CupFile, Waypoint
 from comp_prep.geo.geometry import distance_m
 
 SOURCE = "streckenflug.at"
@@ -53,13 +53,15 @@ class Matched:
 
     waypoints: list[Waypoint]  # organisers' points, then catalogue-only fields
     rating: dict[int, Rating]
-    possible_match: dict[int, tuple[str, float]]  # catalogue-only index -> (organisers' name, m)
+    possible_match: dict[int, str]  # index -> reason (a near field from the other source)
 
 
-def read_ratings(fields: list[Waypoint]) -> Ratings:
+def read_ratings(catalogue: CupFile) -> Ratings:
+    """Ratings of the catalogue's fields; unreadable lines and names without a category are
+    problems with their line numbers."""
     ratings: list[Rating] = []
-    problems: list[tuple[int, str]] = []
-    for wp in fields:
+    problems: list[tuple[int, str]] = list(catalogue.problems)
+    for wp in catalogue.waypoints:
         match = _RATING.match(wp.name)
         if match is None:
             problems.append((wp.line, f"'{wp.name}' has no category like '(Kat A 2021)'"))
@@ -69,27 +71,41 @@ def read_ratings(fields: list[Waypoint]) -> Ratings:
             continue
         field = replace(wp, name=match.group("name").strip() or wp.name, source=SOURCE)
         ratings.append(Rating(match.group("cat"), int(match.group("year")), field))
-    return Ratings(ratings, problems)
+    return Ratings(ratings, sorted(problems))
 
 
 def attach(organisers: list[Waypoint], ratings: list[Rating]) -> Matched:
-    """Give each organisers' landable field its nearest rating within 300 m; add the rest."""
+    """Pair organisers' landable fields with catalogue fields within 300 m, one to one.
+
+    Closest pairs first; a catalogue rating goes to one organisers' field only, so a field the
+    club never rated cannot borrow a neighbour's rating. An organisers' field that lost its
+    candidate gets a "possible match" note. Catalogue fields left over become fields of their own.
+    """
+    pairs = sorted(
+        (distance_m(wp.lat_deg, wp.lon_deg, r.field.lat_deg, r.field.lon_deg), i, k)
+        for i, wp in enumerate(organisers)
+        if wp.landable
+        for k, r in enumerate(ratings)
+    )
     rating: dict[int, Rating] = {}
     taken: set[int] = set()
-    for i, wp in enumerate(organisers):
-        if not wp.landable:
+    possible: dict[int, str] = {}
+    for gap_m, i, k in pairs:
+        if gap_m > MATCH_M:
+            break
+        if i in rating or k in taken:
             continue
-        near = [
-            (distance_m(wp.lat_deg, wp.lon_deg, r.field.lat_deg, r.field.lon_deg), k)
-            for k, r in enumerate(ratings)
-        ]
-        close = [(d, k) for d, k in near if d <= MATCH_M]
-        if close:
-            _, k = min(close)
-            rating[i] = ratings[k]
-            taken.add(k)
+        rating[i] = ratings[k]
+        taken.add(k)
+    for gap_m, i, k in pairs:
+        if gap_m > MATCH_M:
+            break
+        if i not in rating and i not in possible:
+            possible[i] = (
+                f"catalogue field '{ratings[k].field.name}' is {gap_m:.0f} m away but is "
+                "matched with a nearer field; this one has no rating"
+            )
     waypoints = list(organisers)
-    possible: dict[int, tuple[str, float]] = {}
     landables = [wp for wp in organisers if wp.landable]
     for k, r in enumerate(ratings):
         if k in taken:
@@ -104,5 +120,5 @@ def attach(organisers: list[Waypoint], ratings: list[Rating]) -> Matched:
         if gaps:
             gap_m, name = min(gaps)
             if gap_m <= POSSIBLE_MATCH_M:
-                possible[index] = (name, gap_m)
+                possible[index] = f"organisers' field '{name}' is {gap_m:.0f} m away"
     return Matched(waypoints, rating, possible)
