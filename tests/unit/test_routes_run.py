@@ -1,0 +1,318 @@
+"""Spec 005 step 1 (maps): one flight's contribution and `comp-prep routes` end to end.
+
+Simulated flights only (igc_fixtures.Sim); no real logs, names or competition numbers.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import date
+from pathlib import Path
+
+import duckdb
+import pytest
+from geo_fixtures import FakeHost, tile_bytes
+from igc_fixtures import LAT0, LON0, Sim
+
+from comp_prep.catalogue.store import _SCHEMA as CATALOGUE_SCHEMA
+from comp_prep.cli import main
+from comp_prep.flights.igc import Track, read_track
+from comp_prep.flights.store import _SCHEMA as FLIGHTS_SCHEMA
+from comp_prep.geo.geometry import distance_m
+from comp_prep.geo.safety import AirfieldPosition, airfields_for_flight_ends
+from comp_prep.geo.store import _SCHEMA as GEO_SCHEMA
+from comp_prep.geo.terrain import Terrain
+from comp_prep.routes.flight import (
+    AIRFIELD_LANDING,
+    ENGINE_SAVE,
+    OUTLANDING,
+    NoFlightInLogError,
+    analyse_flight,
+)
+from comp_prep.routes.grid import Grid
+from comp_prep.routes.inputs import ClimbRow, EngineRow, FlightInput
+from comp_prep.routes.run import run_routes
+from comp_prep.routes.settings import Settings, read_settings
+
+ROOT = Path(__file__).resolve().parents[2]
+DAY = date(2026, 8, 15)
+RIETI = AirfieldPosition("RIETI", LAT0, LON0)
+
+
+def _settings(**changes: object) -> Settings:
+    return dataclasses.replace(read_settings(ROOT / "routes" / "settings.toml"), **changes)  # type: ignore[arg-type]
+
+
+@dataclasses.dataclass
+class Built:
+    """A simulated flight and the phase times the flight database would hold (UTC s)."""
+
+    track: Track
+    glides: list[tuple[float, float]]
+    climb: tuple[float, float]  # (start, end) of the one thermal
+    climb_start_alt_m: float
+    landing: tuple[float, float]
+
+
+def _build(tmp_path: Path, name: str = "f") -> Built:
+    """Tow from Rieti, glide 24 km, one 600 m thermal, glide 24 km, land in a field."""
+    sim = Sim().ground(60).tow(300)
+    g1 = (float(sim.t), 0.0)
+    sim.glide(600)
+    glide1 = (g1[0], float(sim.t))
+    climb_start, climb_alt = float(sim.t), sim.alt
+    sim.circle(300, 2.0)
+    climb = (climb_start, float(sim.t))
+    g2 = float(sim.t)
+    sim.glide(600)
+    glide2 = (g2, float(sim.t))
+    sim.land()
+    path = tmp_path / f"{name}.igc"
+    path.write_text(sim.igc(), encoding="latin-1")
+    landing = (sim.rows[-1][1], sim.rows[-1][2])
+    return Built(read_track(path), [glide1, glide2], climb, climb_alt, landing)
+
+
+def _flight(built: Built, **kw: object) -> FlightInput:
+    values: dict[str, object] = {
+        "flight_id": "c|1|X", "file": "c/f.igc", "day": DAY, "qnh_hpa": 1014.0,
+        "release_utc_s": built.glides[0][0], "finished": False, "fast": False,
+        "start_utc_s": built.glides[0][0],
+        "climbs": [ClimbRow(built.climb[0], built.climb[1], built.landing[0], built.landing[1],
+                            600.0, 2.0, 2000.0, 14.0)],
+        "glides": built.glides,
+    }  # fmt: skip
+    values.update(kw)
+    return FlightInput(**values)  # type: ignore[arg-type]
+
+
+def _grid() -> Grid:
+    return Grid.from_settings(_settings())
+
+
+# --- one flight --------------------------------------------------------------------------------
+
+
+def test_flight_that_did_not_finish_and_ends_away_from_airfields_is_an_outlanding(
+    tmp_path: Path,
+) -> None:
+    built = _build(tmp_path)
+    result = analyse_flight(_flight(built), built.track, [RIETI], _grid(), _settings())
+    (event,) = result.events
+    assert event.kind == OUTLANDING and event.day == DAY
+    assert distance_m(event.lat_deg, event.lon_deg, *built.landing) < 100
+    assert event.detail == "last climb ended at 2000 m, 0 km from the landing"
+    assert result.takeoff_airfield == "RIETI"
+
+
+def test_finished_flight_has_no_end_of_flight_event(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    result = analyse_flight(_flight(built, finished=True), built.track, [RIETI], _grid(),
+                            _settings())  # fmt: skip
+    assert result.events == []
+
+
+def test_landing_near_another_airfield_is_landed_at_an_airfield(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    other = AirfieldPosition("OTHER", built.landing[0] + 0.015, built.landing[1])  # ~1.7 km
+    result = analyse_flight(_flight(built), built.track, [RIETI, other], _grid(), _settings())
+    (event,) = result.events
+    assert event.kind == AIRFIELD_LANDING and event.place == "OTHER"
+
+
+def test_landing_back_at_the_takeoff_airfield_is_no_event(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    # A 100 km radius puts both takeoff and landing "at" Rieti.
+    result = analyse_flight(_flight(built), built.track, [RIETI], _grid(),
+                            _settings(airfield_radius_m=100_000.0))  # fmt: skip
+    assert result.events == []
+
+
+def test_log_without_takeoff_and_landing_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "g.igc"
+    path.write_text(Sim().ground(400).igc(), encoding="latin-1")
+    built = _build(tmp_path)
+    with pytest.raises(NoFlightInLogError):
+        analyse_flight(_flight(built), read_track(path), [RIETI], _grid(), _settings())
+
+
+def test_engine_saves_count_after_the_start_and_restarts_are_one_save(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    s1, s2 = built.glides[1]
+    engine = [
+        EngineRow(built.glides[0][0] - 60, built.glides[0][0] - 1, 500, 800),  # before the start
+        EngineRow(s1 + 10, s1 + 100, 1000, 1200),  # counts
+        EngineRow(s1 + 400, s1 + 500, 1100, 1300),  # 5 min later: the same save
+        EngineRow(s2 - 200, s2 - 170, 900, 1000),  # 30 s: too short
+    ]
+    result = analyse_flight(_flight(built, finished=True, engine=engine), built.track, [RIETI],
+                            _grid(), _settings())  # fmt: skip
+    (event,) = result.events
+    assert event.kind == ENGINE_SAVE and event.detail == "engine for 2 min, +200 m"
+    i = int(abs(built.track.t_s - (s1 + 10)).argmin())
+    assert (event.lat_deg, event.lon_deg) == (built.track.lat_deg[i], built.track.lon_deg[i])
+
+
+def test_engine_signal_with_little_height_gain_is_no_save(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    s1 = built.glides[1][0]
+    engine = [EngineRow(s1 + 10, s1 + 200, 1000, 1040)]
+    result = analyse_flight(_flight(built, finished=True, engine=engine), built.track, [RIETI],
+                            _grid(), _settings())  # fmt: skip
+    assert result.events == []
+
+
+def test_traffic_uses_only_gliding_after_the_pilots_start(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    grid = _grid()
+    from_release = analyse_flight(_flight(built), built.track, [RIETI], grid, _settings())
+    after_climb = analyse_flight(_flight(built, start_utc_s=built.climb[0]), built.track,
+                                 [RIETI], grid, _settings())  # fmt: skip
+    assert 20 <= len(after_climb.traffic) < len(from_release.traffic)
+    t = built.track.t_s
+    first_glide = (t >= built.glides[0][0]) & (t <= built.glides[0][1])
+    early = grid.cells(built.track.lat_deg[first_glide][:60], built.track.lon_deg[first_glide][:60])
+    assert early <= from_release.traffic and not early & after_climb.traffic
+    no_glides = analyse_flight(_flight(built, glides=[]), built.track, [RIETI], grid,
+                               _settings())  # fmt: skip
+    assert no_glides.traffic == set()  # circling, towing and the landing roll never count
+
+
+def test_low_point_is_the_lowest_gps_height_just_before_the_climb(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    result = analyse_flight(_flight(built), built.track, [RIETI], _grid(), _settings())
+    (low,) = result.low_points
+    assert low.gps_m_msl == pytest.approx(built.climb_start_alt_m, abs=10)
+    assert low.climb_gain_m == 600.0 and low.climb_minutes == 5.0
+
+
+def test_small_climbs_and_climbs_before_release_are_left_out(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    small = ClimbRow(built.climb[0], built.climb[1], 42.0, 13.0, 150.0, 1.0, 1500.0, 14.0)
+    early = ClimbRow(built.glides[0][0] - 200, built.glides[0][0] - 100, 42.0, 13.0, 400.0,
+                     2.0, 1500.0, 12.0)  # fmt: skip
+    result = analyse_flight(_flight(built, climbs=[small, early]), built.track, [RIETI],
+                            _grid(), _settings())  # fmt: skip
+    assert result.climbs_after_release == [] and result.low_points == []
+
+
+# --- comp-prep routes end to end ---------------------------------------------------------------
+
+
+def _databases(tmp_path: Path, built: Built) -> tuple[Path, Path, Path, Path, Path]:
+    inbox = tmp_path / "inbox"
+    (inbox / "c").mkdir(parents=True)
+    log = (tmp_path / "f.igc").read_text(encoding="latin-1")
+    flights_db, catalogue_db, geo_db = (tmp_path / n for n in ("f.duckdb", "c.duckdb", "g.duckdb"))
+    with duckdb.connect(str(flights_db)) as con:
+        con.execute(FLIGHTS_SCHEMA)
+        for i in range(3):
+            fid, file = f"c|{i}|X{i}", f"c/f{i}.igc"
+            (inbox / file).write_text(log, encoding="latin-1")
+            con.execute("INSERT INTO flights (flight_id, file, day, wingspan_m, qnh_hpa, "
+                        "release_local_h) VALUES (?, ?, ?, 15, 1014, ?)",
+                        [fid, file, DAY, built.glides[0][0] / 3600 + 2])  # fmt: skip
+            con.execute("INSERT INTO climbs (flight_id, start_utc_s, end_utc_s, lat_deg, lon_deg, "
+                        "gain_m, climb_mps, top_gps_m, start_local_h) VALUES "
+                        "(?, ?, ?, ?, ?, 600, 2.0, 2000, 14.0)",
+                        [fid, *built.climb, *built.landing])  # fmt: skip
+            for start, end in built.glides:
+                con.execute("INSERT INTO glides (flight_id, start_utc_s, end_utc_s) "
+                            "VALUES (?, ?, ?)", [fid, start, end])  # fmt: skip
+    with duckdb.connect(str(catalogue_db)) as con:
+        con.execute(CATALOGUE_SCHEMA)
+        for i, (status, speed) in enumerate((("not_finished", None), ("finished", 100.0),
+                                              ("finished", 120.0))):  # fmt: skip
+            con.execute("INSERT INTO results (flight_id, class_slug, day, status, pilot, cn, "
+                        "speed_kmh, start_time) VALUES (?, 'corsa', ?, ?, 'Secret Name', 'ZZ9', "
+                        "?, '13:20:00')", [f"c|{i}|X{i}", DAY, status, speed])  # fmt: skip
+    with duckdb.connect(str(geo_db)) as con:
+        con.execute(GEO_SCHEMA)
+        con.execute("INSERT INTO waypoints (name, kind, landable, lat_deg, lon_deg, "
+                    "finding_kinds, source) VALUES ('RIETI', 'airfield (grass)', true, ?, ?, "
+                    "[], 'organisers'), ('FAR', 'airfield (grass)', true, 10.0, 10.0, "
+                    "['impossible position'], 'organisers'), ('FIELD', 'outlanding field', "
+                    "true, ?, ?, [], 'organisers')",
+                    [LAT0, LON0, *built.landing])  # fmt: skip
+    terrain_dir = tmp_path / "terrain"
+    Terrain(terrain_dir).prepare(
+        [(42, 12)], offline=False, fetch=FakeHost({(42, 12): tile_bytes(42, 12)}), pause_s=0
+    )
+    return flights_db, catalogue_db, geo_db, inbox, terrain_dir
+
+
+def test_airfields_for_flight_ends_leave_out_fields_and_impossible_positions(
+    tmp_path: Path,
+) -> None:
+    built = _build(tmp_path)
+    _, _, geo_db, _, _ = _databases(tmp_path, built)
+    assert [a.name for a in airfields_for_flight_ends(geo_db)] == ["RIETI"]
+
+
+def test_routes_command_writes_the_maps_without_names_or_flight_ids(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _build(tmp_path)
+    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built)
+    out = tmp_path / "routes"
+    settings = tmp_path / "s.toml"
+    settings.write_text((ROOT / "routes" / "settings.toml").read_text(encoding="utf-8")
+                        .replace("min_flights_shown = 3", "min_flights_shown = 1"),
+                        encoding="utf-8")  # fmt: skip
+
+    code = run_routes(settings_path=settings, flights_db=flights_db, catalogue_db=catalogue_db,
+                      geo_db=geo_db, inbox=inbox, terrain_dir=terrain_dir, out=out)  # fmt: skip
+
+    printed = capsys.readouterr().out
+    assert code == 0, printed
+    assert "Flights: 3 15 m flights, 3 analysed (1 fast, 2 finished)" in printed
+    assert "Outlandings: 1 in a field, 0 engine save(s); 0 landed at another airfield" in printed
+    assert "Routes: not yet" in printed
+    files = {p.name: p.read_text(encoding="utf-8") for p in out.iterdir()}
+    assert set(files) == {"routes.kml", "traffic.csv", "thermals.csv", "danger.csv"}
+    for text in [*files.values(), printed]:
+        assert "Secret Name" not in text and "ZZ9" not in text and "c|0|X0" not in text
+        assert "f0.igc" not in text
+    assert (
+        "outlanding" in files["danger.csv"]
+        and "Danger: outlandings (field) - 1" in files["routes.kml"]
+    )
+    assert ",3,1\n" in files["traffic.csv"]  # 3 flights, 1 fast in some square
+    assert files["thermals.csv"].count("after start") == 1  # one square, the 3 climbs
+
+
+def test_routes_command_reports_missing_logs_and_exits_with_1(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _build(tmp_path)
+    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built)
+    (inbox / "c" / "f1.igc").unlink()
+    code = run_routes(settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
+                      catalogue_db=catalogue_db, geo_db=geo_db, inbox=inbox,
+                      terrain_dir=terrain_dir, out=tmp_path / "routes")  # fmt: skip
+    assert code == 1
+    assert "1 left out: log file missing" in capsys.readouterr().out
+
+
+def test_routes_command_stops_clearly_without_databases(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _build(tmp_path)
+    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built)
+    kwargs = {"settings_path": ROOT / "routes" / "settings.toml", "flights_db": flights_db,
+              "catalogue_db": catalogue_db, "geo_db": geo_db, "inbox": inbox,
+              "terrain_dir": terrain_dir, "out": tmp_path / "routes"}  # fmt: skip
+    assert run_routes(**{**kwargs, "flights_db": tmp_path / "none.duckdb"}) == 2
+    assert "run comp-prep flights first" in capsys.readouterr().out
+    assert run_routes(**{**kwargs, "geo_db": tmp_path / "none.duckdb"}) == 2
+    assert "run `comp-prep geo` first" in capsys.readouterr().out
+    assert run_routes(**{**kwargs, "settings_path": tmp_path / "none.toml"}) == 2
+    assert not (tmp_path / "routes").exists()
+
+
+def test_routes_command_refuses_to_write_outside_data(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["routes", "--out", str(tmp_path / "elsewhere")]) == 2
+    assert main(["routes", "--out", "data/inbox/x"]) == 2
+    assert "Refusing to write outside data/" in capsys.readouterr().out

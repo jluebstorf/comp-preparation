@@ -1,0 +1,25 @@
+# Thresholds for the maps and routes from the 15 m flights (spec 005, AC8).
+# Change a value here and run `comp-prep routes` again.
+# Heights: GPS height in metres above sea level (ADR-0011).
+
+[grid]
+square_km = 1.0                 # traffic and thermal squares (AC1, AC2)
+origin_lat = 41.0               # south-west corner of the grid (fixed, so squares never move)
+origin_lon = 11.0
+reference_lat = 42.5            # latitude where a square is exactly square_km wide
+
+[maps]
+min_flights_shown = 3           # traffic squares with fewer flights are not shown (AC1)
+weak_below_flights = 3          # thermal squares with fewer flights are "weak" (AC2)
+min_climb_gain_m = 200          # only climbs gaining at least this count (PO, 2026-11-30)
+fast_divisor = 3                # "fast" = fastest third of a class's finishers that day (PO)
+
+[danger]
+airfield_radius_km = 2.5        # a flight ending this close to an airfield landed there (PO)
+low_save_below_m = 300          # low save: lowest point below this above the valley floor (PO)
+valley_floor_radius_km = 2.0    # valley floor = lowest ground within this distance (PO)
+low_save_away_km = 3.0          # low saves this close to an airfield are not counted
+low_point_before_s = 120        # the lowest point is looked for this long before a climb starts
+engine_min_s = 60               # engine save: engine signal at least this long ...
+engine_min_gain_m = 50          # ... and gaining at least this much height (PO, 2026-11-30)
+cluster_km = 3.0                # events this close together form a cluster (AC3)

@@ -33,15 +33,21 @@ shown next to them, labelled with the number of flights.
    15 m flights passed through it while gliding, and how many of those were fast flights (the
    fastest third of the day's finishers by speed). Squares with fewer than 3 flights are not shown.
 2. **AC2 – Thermal map**
-   Each square shows the climbs that started there: number of climbs and flights, median climb
+   Only climbs gaining ≥ 200 m count; climbs before the pilot's start time are a separate
+   "before the start" layer. Each square shows the climbs that started there: number of climbs and flights, median climb
    rate (m/s), median top (GPS height above sea level) and the usual time of day. Fewer than
    3 flights: shown as "weak".
-3. **AC3 – Danger map**
-   - **Outlanding**: a flight that ends more than 1 km from any airfield or gliding site (the
-     organisers' file) and not at the finish; its landing position, day and the height and place
-     where its last climb ended.
-   - **Low save**: a flight that got below 300 m above the terrain away from an airfield and then
-     climbed away; where, how low, and how long it took to climb out.
+3. **AC3 – Danger map** (rules changed by the PO, 2026-11-30)
+   - **Outlanding**: a flight that did not finish and ends more than 2.5 km from any airfield or
+     gliding site (the organisers' file); its landing position, day and the height and place
+     where its last climb (gain ≥ 200 m) ended.
+   - **Landed at an airfield**: a flight that did not finish and ends within 2.5 km of an
+     airfield other than Rieti; shown separately from field landings.
+   - **Engine save**: an engine signal lasting ≥ 60 s with ≥ 50 m height gain counts as an
+     outlanding at the place where the engine started.
+   - **Low save**: a climb of ≥ 200 m whose lowest point just before it is below 300 m above the
+     valley floor (lowest ground within 2 km), more than 3 km from an airfield; where, how low,
+     and how long it took to climb out.
    Clusters (within 3 km) are counted and shown; one event on its own is shown smaller.
 4. **AC4 – Routes**
    The glides of 15 m flights (from the end of one climb to the start of the next) are grouped
@@ -66,7 +72,8 @@ shown next to them, labelled with the number of flights.
    you" or "rated by streckenflug.at", colour, and the caution text), so the PO can learn them.
 7. **AC7 – Output**
    `data/routes/routes.kml` with switchable layers (traffic, thermals, danger, routes with their
-   numbers, fields) for Google Earth, and `data/routes/routes.csv`. Everything stays under
+   numbers, fields) for Google Earth, and `data/routes/routes.csv`; the maps also as
+   `traffic.csv`, `thermals.csv` and `danger.csv`. Everything stays under
    `data/` (other pilots' flights, ADR-0007). No pilot names anywhere.
 8. **AC8 – Runs on the PO's Mac**
    The command `comp-prep routes` reads the flight database of `comp-prep flights`, the logs and
@@ -131,7 +138,7 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
   direction although 68-443 came into each corridor - confirms the routes must come from the
   flights.
 
-## Proposed changes (waiting for the PO)
+## Rule changes (proposed 2026-11-30, accepted by the PO the same day)
 1. **Low save** = below 300 m above the valley floor (lowest ground within 2 km), more than 3 km
    from an airfield, followed by a climb of ≥ 200 m (instead of 300 m above the terrain below).
 2. **Landed at home / at an airfield** = flight ends within 2.5 km of an airfield (instead of
@@ -142,3 +149,22 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
 4. **Climbs** used for the thermal map and the routes: gain ≥ 200 m; climbs before the pilot's
    start time are shown as a separate "before the start" layer.
 5. Flights scored in two classes are counted once.
+- PO, 2026-11-30: all five rule changes above accepted ("Yes, all 5"); AC2 and AC3 updated.
+  Flights scored in two classes count once; a flight is "fast" if it is in the fastest third of
+  the finishers of a class on that day.
+
+## How step 1 (maps) reads the rules (built 2026-11-30)
+- **Traffic** counts gliding after the pilot's start (after release if the start is unknown), so
+  the busy start area before the start does not swamp the map (same split as the thermals).
+- **Engine saves** count from the pilot's start; engine signals of one flight within 15 min of
+  each other are one save (engine on/off). Engine use before the start (relight near Rieti) is
+  not a route danger.
+- **Home airfield** = an airfield at least 10 % of the flights took off from (Rieti); landings
+  there are never "landed at another airfield", also for logs that start after takeoff.
+- **Low point** = the lowest GPS height from 2 min before a climb of ≥ 200 m starts to its first
+  minute. A GPS height more than 50 m *below* the valley floor is a faulty log (counted, not
+  judged); found once on the real data (a log without a GPS height on the ground).
+- Airfield positions for "where did the flight end" come from `airfields_for_flight_ends` in
+  `geo/safety.py`: positions only, never used for safety heights.
+- First real run (547 flights): 11 field outlandings, 22 engine saves, 8 landings at other
+  airfields, 3 low saves, 7 danger clusters; 5,146 climbs after the start, 2,062 before.
