@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import math
 import statistics
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -80,6 +80,11 @@ class Observed:
     band_top_m_msl: float | None  # median last-climb top of the fastest third
     weak: bool
     excluded: dict[str, int]
+    # Diagnosis (why a crossing may show no flights): 15 m logs read, flights that came into the
+    # corridor between start and end at all, and flights that crossed it end -> start instead.
+    flights_read: int = 0
+    near_flights: int = 0
+    reverse_crossings: int = 0
 
 
 @dataclass(frozen=True)
@@ -114,6 +119,7 @@ def observed_crossings(
         return {s.name: _summarise([], {UNREADABLE_FLIGHT_DATA: 0}) for s in sections}
     found: dict[str, list[Crossing]] = {s.name: [] for s in sections}
     excluded: dict[str, dict[str, int]] = {s.name: {} for s in sections}
+    diagnosis: dict[str, list[int]] = {s.name: [0, 0, 0] for s in sections}
     for row in rows:
         problem, track = _open_log(inbox, row.file)
         if track is None:
@@ -121,6 +127,10 @@ def observed_crossings(
                 _count(counts, problem)
             continue
         try:
+            for name, near, reverse in _diagnose(track, sections):
+                diagnosis[name][0] += 1
+                diagnosis[name][1] += near
+                diagnosis[name][2] += reverse
             outcomes = _flight_outcomes(row, track, sections, climbs.get(row.flight_id, []))
         except (ValueError, ArithmeticError, IndexError) as error:
             # Boundary, as in flights.processing: one odd log must not stop the cards. The error
@@ -133,7 +143,34 @@ def observed_crossings(
                 found[name].append(outcome)
             else:
                 _count(excluded[name], outcome)
-    return {s.name: _summarise(found[s.name], excluded[s.name]) for s in sections}
+    return {
+        s.name: replace(
+            _summarise(found[s.name], excluded[s.name]),
+            flights_read=diagnosis[s.name][0],
+            near_flights=diagnosis[s.name][1],
+            reverse_crossings=diagnosis[s.name][2],
+        )
+        for s in sections
+    }
+
+
+def _diagnose(track: Track, sections: list[Section]) -> list[tuple[str, int, int]]:
+    """Per section: (name, came into the corridor between start and end, crossed end -> start)."""
+    no_heights = np.full(track.t_s.shape, math.nan)
+    result = []
+    for section in sections:
+        along, cross, length = _project(section, track)
+        inside = (np.abs(cross) <= section.corridor_km * 500.0) & (along >= 0) & (along <= length)
+        backwards = replace(
+            section,
+            start_lat=section.end_lat,
+            start_lon=section.end_lon,
+            end_lat=section.start_lat,
+            end_lon=section.start_lon,
+        )
+        reverse = find_pass(backwards, track, no_heights) is not None
+        result.append((section.name, int(bool(inside.any())), int(reverse)))
+    return result
 
 
 def _flight_outcomes(

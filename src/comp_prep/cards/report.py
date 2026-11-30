@@ -103,7 +103,9 @@ def _card_html(card: Card, settings: Settings) -> str:
         "</dl>",
         f"<p>{where}</p>" if where else "",
         f"<p>Fields relied on: {fields or 'none'}</p>",
-        f"<p>15 m data: {o.n_flights} flights on {o.n_days} days (fastest third used)"
+        f"<p>15 m data: {o.n_flights} flights on {o.n_days} days (fastest third used); of "
+        f"{o.flights_read} 15 m logs read, {o.near_flights} came into the corridor and "
+        f"{o.reverse_crossings} crossed it the other way"
         + (
             "; left out: " + ", ".join(f"{e(k)} {v}" for k, v in sorted(o.excluded.items()))
             if o.excluded

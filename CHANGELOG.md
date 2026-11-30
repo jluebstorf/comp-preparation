@@ -10,7 +10,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   Sibillini / Norcia, Velino-Sirente, Val Roveto, passes toward Foligno): minimum safe height
   (calculated with a pessimistic LS3 polar, headwind, 300 m arrival, 150 m terrain clearance and
   30 m GPS margin), typical fast height and top of the useful band from the 15 m flights, and
-  warnings. GPS height above sea level (spec 004, ADR-0011).
+  warnings. GPS height above sea level (spec 004, ADR-0011). The crossing lines go to Google
+  Earth (`data/cards/crossings.kml`) and come back with `--lines-from`; each crossing reports how
+  many 15 m flights came near it or crossed it the other way.
 - `comp-prep geo` reads the streckenflug.at outlanding-field catalogue (Kat A green, B yellow,
   C red). For now a rated field whose position the terrain confirms can be used for safety
   heights without your own check; it always says "rated by streckenflug.at YEAR, not checked by

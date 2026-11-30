@@ -264,3 +264,100 @@ def test_unreadable_geo_database_is_a_clear_error(
     (project / "data" / "geo" / "geo.duckdb").write_bytes(b"not a database")
     assert _run_cards(project, "Near home,42.40,12.80,42.45,12.80,3,\n") == 2
     assert "cannot be read" in capsys.readouterr().out
+
+
+# --- PO feedback 2026-11-30: lines in Google Earth, diagnosis, resolved duplicates ----------
+
+
+def test_resolved_duplicate_is_not_shown_on_the_card() -> None:
+    rieti = _field("RIETI", warnings=["duplicate (resolved): checked by you; the twin is not used",
+                                      "warning words: NARROW"])  # fmt: skip
+    card = make_card(_result(rieti, 1200.0), _observed(), [], _settings())
+    assert not any("duplicate" in w for w in card.warnings)
+    assert any("NARROW" in w for w in card.warnings)
+
+
+def test_crossings_go_to_google_earth_and_come_back_moved(tmp_path: Path) -> None:
+    from comp_prep.cards.kml import lines_from_kml, merge_lines, write_kml
+
+    sections = [_section("Ridge A"), Section(3, "Ridge B", 42.5, 12.6, 42.6, 12.6, 4.0, "keep me")]
+    path = tmp_path / "crossings.kml"
+    write_kml(sections, path)
+    edited = path.read_text("utf-8").replace("12.600000,42.600000", "12.700000,42.650000")
+    edited = edited.replace("</Document>", "<Placemark><name>New pass</name><LineString>"
+                            "<coordinates>12.9,42.3,0 12.95,42.35,0 13.0,42.4,0</coordinates>"
+                            "</LineString></Placemark></Document>")  # fmt: skip
+    path.write_text(edited, encoding="utf-8")
+
+    text, notes = merge_lines(sections, lines_from_kml(path))
+
+    rows = list(csv.DictReader(io.StringIO(text)))
+    assert [r["name"] for r in rows] == ["Ridge A", "Ridge B", "New pass"]
+    assert (rows[1]["end_lat"], rows[1]["end_lon"]) == ("42.650000", "12.700000")
+    assert rows[1]["corridor_km"] == "4" and rows[1]["notes"] == "keep me"
+    assert (rows[2]["start_lat"], rows[2]["end_lon"]) == ("42.300000", "13.000000")  # first, last
+    assert notes == ["moved 'Ridge B'", "added 'New pass'"]
+
+
+def test_crossing_missing_from_the_file_is_kept_and_reported(tmp_path: Path) -> None:
+    from comp_prep.cards.kml import lines_from_kml, merge_lines, write_kml
+
+    path = tmp_path / "c.kml"
+    write_kml([_section("Ridge A")], path)
+    text, notes = merge_lines([_section("Ridge A"), _section("Ridge B")], lines_from_kml(path))
+    assert "Ridge B" in text and notes == ["kept 'Ridge B' (not in the file; delete it in the "
+                                           "crossings file)"]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ("not xml", "not a readable KML"),
+        (
+            '<?xml version="1.0"?><!DOCTYPE k [<!ENTITY a "aaaa"><!ENTITY b "&a;&a;">]><k>&b;</k>',
+            "not a readable KML",
+        ),
+        ('<kml xmlns="http://www.opengis.net/kml/2.2"><Document/></kml>', "contains no lines"),
+        (
+            '<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><name>X</name><LineString>'
+            "<coordinates>12.9,42.3,0</coordinates></LineString></Placemark></kml>",
+            "two points",
+        ),
+    ],
+)
+def test_bad_kml_is_refused_and_the_crossings_stay(
+    tmp_path: Path, content: str, message: str
+) -> None:
+    from comp_prep.cards.kml import lines_from_kml
+    from comp_prep.cards.sections import SectionsError
+
+    path = tmp_path / "bad.kml"
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(SectionsError, match=message):
+        lines_from_kml(path)
+
+
+def test_lines_from_google_earth_update_the_crossings_file_before_the_cards(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from comp_prep.cards.kml import write_kml
+    from comp_prep.cards.run import import_lines
+
+    sections_file = project / "sections.csv"
+    sections_file.write_text(SECTIONS_HEADER + "Near home,42.40,12.80,42.45,12.80,3,x\n",
+                             encoding="utf-8")  # fmt: skip
+    kml = project / "edited.kml"
+    write_kml([Section(2, "Near home", 42.40, 12.80, 42.47, 12.82, 3.0, "x")], kml)
+
+    assert import_lines(kml, sections_file) == 0
+
+    assert "42.470000,12.820000" in sections_file.read_text("utf-8")
+    assert "moved 'Near home'" in capsys.readouterr().out
+
+
+def test_cards_run_writes_the_google_earth_file_and_the_diagnosis(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _run_cards(project, "Near home,42.40,12.80,42.45,12.80,3,\n")
+    assert "<name>Near home</name>" in (project / "data/cards/crossings.kml").read_text("utf-8")
+    assert "0 of 0 came into the corridor, 0 crossed it the other way" in capsys.readouterr().out

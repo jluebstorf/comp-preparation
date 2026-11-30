@@ -84,6 +84,11 @@ def build_parser() -> argparse.ArgumentParser:
     cards.add_argument("--sections", type=Path, default=SECTIONS_DIR / "sections.csv")
     cards.add_argument("--assumptions", type=Path, default=SECTIONS_DIR / "assumptions.toml")
     cards.add_argument(
+        "--lines-from",
+        type=Path,
+        help="a KML file saved in Google Earth: move the crossings to its lines first",
+    )
+    cards.add_argument(
         "--checked",
         type=Path,
         default=CHECKED_LIST,
@@ -224,7 +229,7 @@ def run_geo_command(args: argparse.Namespace) -> int:
 
 
 def run_cards_command(args: argparse.Namespace) -> int:
-    from comp_prep.cards.run import run_cards
+    from comp_prep.cards.run import import_lines, run_cards
 
     out = args.out.resolve()
     if not out.is_relative_to(DATA_DIR.resolve()) or out.is_relative_to(
@@ -235,6 +240,10 @@ def run_cards_command(args: argparse.Namespace) -> int:
             "are committed): the cards use flight data and stay local. Use e.g. data/cards."
         )
         return 2
+    if args.lines_from is not None:
+        code = import_lines(args.lines_from, args.sections)
+        if code:
+            return code
     return run_cards(
         sections_path=args.sections,
         settings_path=args.assumptions,

@@ -69,7 +69,9 @@ def make_card(
             warnings.append(f"{field.name}: {field.basis}.")
         if field.colour == "yellow":
             warnings.append(f"{field.name} is Kat B (caution): {field.rating_note}".rstrip(": "))
-        warnings += [f"{field.name}: {w}" for w in field.warnings if not w.startswith("missing")]
+        # Left off the card: missing runway data (B-036); duplicates the PO resolved (PO 2026-11-30)
+        hidden = ("missing", "duplicate (resolved)")
+        warnings += [f"{field.name}: {w}" for w in field.warnings if not w.startswith(hidden)]
     with_emergency = result.min_safe_with_emergency_m_msl
     if with_emergency is not None and (min_safe is None or with_emergency < min_safe):
         warnings.append(

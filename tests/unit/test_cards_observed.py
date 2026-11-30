@@ -308,3 +308,14 @@ def test_a_bug_while_analysing_a_log_is_counted_with_its_error_type(
 
     assert result.n_flights == 0
     assert result.excluded == {"could not be analysed (IndexError)": 1}
+
+
+def test_diagnosis_counts_logs_read_flights_near_and_reverse_crossings(tmp_path: Path) -> None:
+    reverse = Log([(_north(HOME, 10_000.0), 150.0), (_north(BEYOND, 10_000.0), 150.0),
+                   (BEYOND, 150.0), (HOME, 150.0)])  # fmt: skip
+    away = Log([(_north(HOME, 10_000.0), 150.0)])  # never near the corridor
+
+    result = _run(tmp_path, [Flight("a", _through()), Flight("b", reverse), Flight("c", away)])
+
+    assert (result.flights_read, result.near_flights, result.reverse_crossings) == (3, 2, 1)
+    assert result.n_flights == 1

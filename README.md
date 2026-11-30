@@ -220,8 +220,14 @@ the observed heights; then `uv run comp-prep cards`. It writes `data/cards/cards
 for the kneeboard, A5) and `data/cards/cards.csv`. All heights are **GPS height above sea level,
 as on your LX9070** (ADR-0011).
 
-- The crossings are in `sections/sections.csv` (open in Numbers): name, start and end point,
-  corridor width. The first six were drawn by the agent; correct them.
+- The crossings are in `sections/sections.csv`: name, start and end point, corridor width. The
+  first six were drawn by the agent; correct them in Google Earth: open
+  `data/cards/crossings.kml` (written by every run), drag the ends of each line (or add a new
+  line; it is flown from its first to its last point), save it as KML (File → Save → Save Place
+  As…, type KML), then run `uv run comp-prep cards --lines-from <saved file>.kml`. Lines are
+  matched by name; a crossing missing from the file is kept (delete it in the CSV).
+- The summary line of each crossing says how many 15 m logs were read, how many came into the
+  corridor and how many crossed it the other way: if "used" is 0, this shows why.
 - The assumptions are in `sections/assumptions.toml`: LS3 polar (XCSoar polar list) with sink
   20 % worse, headwind (75th percentile of past days, at least 15 km/h), 300 m above the field,
   150 m above the terrain all the way, 30 m GPS margin. Change a value and run again.
