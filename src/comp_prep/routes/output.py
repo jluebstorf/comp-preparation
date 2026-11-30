@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import csv
 import html
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,6 +28,9 @@ THERMAL_BINS = [(2.5, "ff800080", "2.5 m/s or more"), (2.0, "ffd30094", "2.0-2.5
                 (1.5, "ffe22b8a", "1.5-2.0 m/s"), (1.0, "ffe16941", "1.0-1.5 m/s"),
                 (-99.0, "ffface87", "below 1.0 m/s")]  # fmt: skip
 QUIET_COLOUR = "40ffffff"  # faint white: routes flown by fewer pilots
+ROUTE_COLOUR = "ffffff00"  # cyan
+TRAP_COLOUR = "ff0045ff"  # orange-red
+LABEL_AT = 0.25  # route labels sit a quarter of the way along, so labels of one area spread out
 PNR_ICON = "http://maps.google.com/mapfiles/kml/shapes/forbidden.png"
 FIELD_ICON = "http://maps.google.com/mapfiles/kml/shapes/flag.png"
 FIELD_COLOURS = {
@@ -59,6 +63,7 @@ class Maps:
     notes: list[str] = field(default_factory=list)  # what was analysed and left out
     routes: list[RouteView] = field(default_factory=list)
     assumptions: str = ""  # the safety assumptions behind every commit height
+    route_map_min: int = 10  # routes with this many flights are on the map by default
 
 
 def _hours(h: float) -> str:
@@ -121,7 +126,26 @@ def _styles() -> str:
                        f"<scale>{scale}</scale><Icon><href>{icon}</href></Icon></IconStyle>"
                        f"<LabelStyle><scale>{0.9 if size == 'big' else 0}</scale></LabelStyle>"
                        "</Style>")  # fmt: skip
+    for key, colour in (("route", ROUTE_COLOUR), ("route_trap", TRAP_COLOUR)):
+        out.append(f'<Style id="{key}"><LineStyle><color>{colour}</color><width>4</width>'
+                   "</LineStyle></Style>")  # fmt: skip
+        out.append(f'<Style id="{key}_label"><IconStyle><color>{colour}</color><scale>0.6</scale>'
+                   f"<Icon><href>{DOT_ICON}</href></Icon></IconStyle>"
+                   "<LabelStyle><scale>0.8</scale></LabelStyle></Style>")  # fmt: skip
+    out.append('<Style id="pnr"><IconStyle><color>ffffffff</color><scale>0.7</scale>'
+               f"<Icon><href>{PNR_ICON}</href></Icon></IconStyle>"
+               "<LabelStyle><scale>0</scale></LabelStyle></Style>")  # fmt: skip
+    for colour, kml_colour in FIELD_COLOURS.items():
+        out.append(f'<Style id="field_{colour}"><IconStyle><color>{kml_colour}</color>'
+                   f"<scale>0.8</scale><Icon><href>{FIELD_ICON}</href></Icon></IconStyle>"
+                   "<LabelStyle><scale>0.6</scale></LabelStyle></Style>")  # fmt: skip
     return "".join(out)
+
+
+def used_styles_are_defined(kml: str) -> set[str]:
+    """Style names a placemark refers to that the file does not define (should be empty)."""
+    used = set(re.findall(r"<styleUrl>#([^<]+)</styleUrl>", kml))
+    return used - set(re.findall(r'<Style id="([^"]+)"', kml))
 
 
 def _bin(value: float, bins: Sequence[tuple[float, str, str]]) -> int:
@@ -312,25 +336,35 @@ def route_lines(v: RouteView, assumptions: str) -> list[str]:
 
 
 def _route_folders(maps: Maps) -> str:
+    """Busy routes (``route_map_min``+ flights) on by default; the rest, and the points of no
+    return, in layers that are off until switched on (PO, 2026-11-30: the map was unreadable)."""
     if not maps.routes:
         return ""
-    lines, labels, pnrs = [], [], []
+    main: list[str] = []
+    more: list[str] = []
+    pnrs: list[str] = []
     fields: dict[tuple[str, str, str], tuple[SafeLandable, list[str]]] = {}
     for v in maps.routes:
         r, h = v.route, v.heights
+        busy = r.flights >= maps.route_map_min
         style = "route_trap" if v.trap else "route"
-        desc = " ".join(route_lines(v, maps.assumptions))
+        desc = html.escape(" ".join(route_lines(v, maps.assumptions)))
         coords = " ".join(f"{lon:.6f},{lat:.6f},0" for lat, lon in r.path)
-        lines.append(f"<Placemark><name>{r.name}</name><description>{html.escape(desc)}"
-                     f"</description><styleUrl>#{style}</styleUrl><LineString><tessellate>1"
-                     "</tessellate><altitudeMode>clampToGround</altitudeMode>"
-                     f"<coordinates>{coords}</coordinates></LineString></Placemark>")  # fmt: skip
         height = "no field" if h.commit_m_msl is None else f"{h.commit_m_msl:.0f} m"
         label = f"{r.name} {height}{' TRAP' if v.trap else ''}"
-        start = r.path[0]
-        labels.append(_point(*start, label, desc, f"{style}_label"))
+        at = r.path[min(len(r.path) - 1, round(LABEL_AT * (len(r.path) - 1)))]
+        items = [
+            f"<Placemark><name>{r.name}</name><visibility>{int(busy)}</visibility>"
+            f"<description>{desc}</description><styleUrl>#{style}</styleUrl><LineString>"
+            "<tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode>"
+            f"<coordinates>{coords}</coordinates></LineString></Placemark>",
+            _point(*at, label, " ".join(route_lines(v, maps.assumptions)), f"{style}_label",
+                   visible=busy),
+        ]  # fmt: skip
+        (main if busy else more).extend(items)
         if h.pnr_point is not None and not h.pnr_whole_way:
-            pnrs.append(_point(*h.pnr_point, f"{r.name} no return", desc, "pnr"))
+            text = " ".join(route_lines(v, maps.assumptions))
+            pnrs.append(_point(*h.pnr_point, f"{r.name} no return", text, "pnr", visible=False))
         roles = [(f, f"along {r.name}") for f in h.fields_along]
         if h.commit_field is not None:
             roles.append((h.commit_field, f"commit target of {r.name}"))
@@ -346,13 +380,16 @@ def _route_folders(maps: Maps) -> str:
         field_items.append(_point(f.lat_deg, f.lon_deg, f.name,
                                   f"{field_text(f)}. Used as: {'; '.join(names)}.",
                                   f"field_{colour}"))  # fmt: skip
+    n_main = sum(v.route.flights >= maps.route_map_min for v in maps.routes)
     traps = sum(v.trap for v in maps.routes)
     return (
-        _folder(f"Routes: {len(maps.routes)} (orange = trap warning, {traps})", lines)
-        + _folder("Routes: numbers and commit heights (at the start)", labels)
-        + _folder("Routes: points of no return", pnrs)
+        _folder(f"Routes: {n_main} flown by {maps.route_map_min}+ pilots (label = route and "
+                f"commit height at its start; orange = trap warning, {traps} in all)", main)
+        + _folder(f"Routes: {len(maps.routes) - n_main} more (5-{maps.route_map_min - 1} "
+                  "pilots)", more, visible=False)
+        + _folder("Routes: points of no return", pnrs, visible=False)
         + _folder(f"Usable fields of the routes: {len(field_items)}", field_items)
-    )
+    )  # fmt: skip
 
 
 def write_routes_csv(maps: Maps, path: Path) -> None:

@@ -36,6 +36,7 @@ class Settings:
     area_min_flights: int
     route_min_flights: int
     route_min_days: int
+    route_map_min_flights: int
     path_points: int
     fields_near_m: float
     trap_share: float
@@ -103,6 +104,7 @@ def read_settings(path: Path) -> Settings:
         area_min_flights=_int(routes, "area_min_flights", 1, 1000),
         route_min_flights=_int(routes, "route_min_flights", 1, 1000),
         route_min_days=_int(routes, "route_min_days", 1, 100),
+        route_map_min_flights=_int(routes, "route_map_min_flights", 1, 1000),
         path_points=_int(routes, "path_points", 3, 200),
         fields_near_m=_num(routes, "fields_near_km", 0.5, 20) * 1000,
         trap_share=_num(routes, "trap_share", 0.01, 1.0),

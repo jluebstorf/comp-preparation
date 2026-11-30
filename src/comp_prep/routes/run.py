@@ -240,6 +240,7 @@ def run_routes(
         notes=list(lines),
         routes=views,
         assumptions=assumptions,
+        route_map_min=settings.route_map_min_flights,
     )
     on_map = sum(t.flights >= settings.traffic_map_min_flights for t in maps.traffic)
     dots = sum(t.flights >= settings.thermal_map_min_flights for t in maps.thermals)
