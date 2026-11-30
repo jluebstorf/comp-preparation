@@ -24,6 +24,7 @@ TRAFFIC_BINS = [(200, "900000ff", "200 or more"), (100, "800045ff", "100-199"),
 THERMAL_BINS = [(2.5, "ff800080", "2.5 m/s or more"), (2.0, "ffd30094", "2.0-2.5 m/s"),
                 (1.5, "ffe22b8a", "1.5-2.0 m/s"), (1.0, "ffe16941", "1.0-1.5 m/s"),
                 (-99.0, "ffface87", "below 1.0 m/s")]  # fmt: skip
+QUIET_COLOUR = "40ffffff"  # faint white: routes flown by fewer pilots
 DOT_ICON = "http://maps.google.com/mapfiles/kml/shapes/shaded_dot.png"
 DANGER_STYLE = {
     OUTLANDING: ("ff0000ff", "http://maps.google.com/mapfiles/kml/shapes/caution.png"),
@@ -53,11 +54,19 @@ def _hours(h: float) -> str:
     return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
 
-def _polygon(grid: Grid, square_cell: tuple[int, int], name: str, desc: str, style: str) -> str:
+def _polygon(
+    grid: Grid,
+    square_cell: tuple[int, int],
+    name: str,
+    desc: str,
+    style: str,
+    *,
+    visible: bool = True,
+) -> str:
     ring = grid.corners(square_cell)
     coords = " ".join(f"{lon:.6f},{lat:.6f},0" for lat, lon in [*ring, ring[0]])
     return (
-        f"<Placemark><name>{html.escape(name)}</name>"
+        f"<Placemark><name>{html.escape(name)}</name><visibility>{int(visible)}</visibility>"
         f"<description>{html.escape(desc)}</description><styleUrl>#{style}</styleUrl>"
         "<Polygon><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode>"
         f"<outerBoundaryIs><LinearRing><coordinates>{coords}</coordinates></LinearRing>"
@@ -85,6 +94,10 @@ def _styles() -> str:
     for i, (_, colour, _) in enumerate(TRAFFIC_BINS):
         out.append(f'<Style id="traffic{i}"><LineStyle><width>0</width></LineStyle>'
                    f"<PolyStyle><color>{colour}</color></PolyStyle></Style>")  # fmt: skip
+    out.append(
+        '<Style id="quiet"><LineStyle><width>0</width></LineStyle>'
+        f"<PolyStyle><color>{QUIET_COLOUR}</color></PolyStyle></Style>"
+    )
     for i, (_, colour, _) in enumerate(THERMAL_BINS):
         out.append(f'<Style id="thermal{i}"><IconStyle><color>{colour}</color><scale>0.9</scale>'
                    f"<Icon><href>{DOT_ICON}</href></Icon></IconStyle>"
@@ -135,7 +148,15 @@ def _danger_folders(maps: Maps) -> list[str]:
     return folders
 
 
-def write_kml(maps: Maps, grid: Grid, path: Path, *, traffic_min: int, thermal_min: int) -> None:
+def write_kml(
+    maps: Maps,
+    grid: Grid,
+    path: Path,
+    *,
+    traffic_min: int,
+    thermal_min: int,
+    quiet_min: int | None = None,
+) -> None:
     """``traffic_min`` / ``thermal_min``: fewest flights for a square to be drawn on the map (the
     CSV tables list every square from ``min_flights_shown``)."""
     traffic = [
@@ -144,11 +165,18 @@ def write_kml(maps: Maps, grid: Grid, path: Path, *, traffic_min: int, thermal_m
                  f"traffic{_bin(s.flights, TRAFFIC_BINS)}")
         for s in maps.traffic if s.flights >= traffic_min
     ]  # fmt: skip
+    low = traffic_min if quiet_min is None else quiet_min
+    quiet = [
+        _polygon(grid, s.cell, f"{s.flights} flights", f"{s.flights} flights glided through this "
+                 f"square, {s.fast_flights} of them fast", "quiet", visible=False)
+        for s in maps.traffic if low <= s.flights < traffic_min
+    ]  # fmt: skip
     strong = [t for t in maps.thermals if t.flights >= thermal_min]
     few = [t for t in maps.thermals if t.flights < thermal_min]
     body = (
         _folder(f"Traffic: squares with {traffic_min} or more 15 m flights gliding (after the "
                 "start)", traffic)
+        + _folder(f"Traffic, quieter: {low}-{traffic_min - 1} flights", quiet, visible=False)
         + _folder(f"Thermals: {thermal_min} or more flights (climbs of 200 m or more, after the "
                   "start)", _thermal_items(grid, strong), visible=False)
         + _folder(f"Thermals: fewer than {thermal_min} flights", _thermal_items(grid, few),

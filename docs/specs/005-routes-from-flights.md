@@ -181,3 +181,5 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
   traffic only from 30 flights per square (see-through, yellow -> red); thermals as dots, light
   blue (weak) -> purple (strong), off by default, from 5 flights, fewer in their own layer. The
   CSV tables still list every square from 3 flights. Both thresholds are in the settings file.
+- PO, 2026-11-30 (the map "looks like one route"): a faint layer for squares with 10-29 flights,
+  off by default, so less-used routes can be switched on; the routes themselves come in step 2.

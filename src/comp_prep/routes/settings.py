@@ -19,6 +19,7 @@ class Settings:
     reference_lat: float
     min_flights_shown: int
     traffic_map_min_flights: int
+    traffic_map_quiet_min_flights: int
     thermal_map_min_flights: int
     weak_below_flights: int
     min_climb_gain_m: float
@@ -75,6 +76,7 @@ def read_settings(path: Path) -> Settings:
         reference_lat=_num(grid, "reference_lat", -80, 80),
         min_flights_shown=_int(maps, "min_flights_shown", 1, 1000),
         traffic_map_min_flights=_int(maps, "traffic_map_min_flights", 1, 1000),
+        traffic_map_quiet_min_flights=_int(maps, "traffic_map_quiet_min_flights", 1, 1000),
         thermal_map_min_flights=_int(maps, "thermal_map_min_flights", 1, 1000),
         weak_below_flights=_int(maps, "weak_below_flights", 1, 1000),
         min_climb_gain_m=_num(maps, "min_climb_gain_m", 0, 3000),

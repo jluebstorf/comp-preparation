@@ -201,7 +201,8 @@ def run_routes(
     try:
         out.mkdir(parents=True, exist_ok=True)
         write_kml(maps, grid, out / "routes.kml", traffic_min=settings.traffic_map_min_flights,
-                  thermal_min=settings.thermal_map_min_flights)  # fmt: skip
+                  thermal_min=settings.thermal_map_min_flights,
+                  quiet_min=settings.traffic_map_quiet_min_flights)  # fmt: skip
         write_csvs(maps, grid, out)
         (out / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as error:

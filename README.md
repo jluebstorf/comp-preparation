@@ -244,7 +244,8 @@ switched on and off:
 
 - **Traffic**: 1 km squares the 15 m pilots glided through after their start (how many flights,
   how many of them fast: fastest third of the day). The map shows squares with 30 or more flights
-  (yellow -> red); `traffic.csv` lists all from 3.
+  (yellow -> red); squares with 10-29 flights are a faint layer (off by default);
+  `traffic.csv` lists all from 3.
 - **Thermals** (off by default, switch them on): dots where climbs of 200 m or more started,
   light blue (weak) -> purple (strong climb), with median top (GPS) and usual time; dots from
   5 flights, fewer in their own layer. Climbs before the start are a separate layer.
