@@ -31,6 +31,7 @@ Work runs in Claude Code on the PO's Mac, in this folder: the flight logs live o
 ## Next (the PO owns the order)
 - **B-034**: the PO's own field pass (more usable fields).
 - **B-038**: printable kneeboard map with the numbers on it (needs clarifying first).
-- **B-044**: merge routes that run side by side (L'Aquila-Fucino labels overlap); safety: the
-  merged height must never be lower.
+- **B-044 done** (branch `feat/044-merge-parallel-routes`): one label per climb area with each
+  route's own commit height; no routes merged (none run side by side, spec 005 "Labels per
+  climb area"). Follow-up B-045 (overlapping labels when the quieter layer is on).
 - Review minors: B-041, B-042, B-043. Other open items: B-035/B-036, B-037 (wind), B-039 (Condor).

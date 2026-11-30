@@ -380,7 +380,8 @@ def test_route_appears_in_kml_and_csv_with_commit_height_return_point_and_fields
     kml = (tmp_path / "r.kml").read_text(encoding="utf-8")
     assert used_styles_are_defined(kml) == set()  # else Google Earth shows plain yellow pins
     height = f"{view.heights.commit_m_msl:.0f} m"
-    assert f"<name>R1 T1→T2 {height}</name>" in kml and "R1 no return" in kml
+    assert f"<name>T1 → T2 {height}</name>" in kml and "R1 no return" in kml
+    assert "<name>T2</name>" in kml  # the end area is named, so the line's end can be found
     # The arrow at the end points roughly east (the last leg bends 1 km back south), the way flown.
     (heading,) = re.findall(r"<heading>(\d+)</heading>", kml)
     assert 85 <= int(heading) <= 100
@@ -507,3 +508,83 @@ def test_only_busy_routes_are_on_the_map_at_first(tmp_path: Path) -> None:
         assert used_styles_are_defined(kml) == set()
         line = kml[kml.index("<Placemark><name>R1</name>") :]
         assert line.startswith(f"<Placemark><name>R1</name><visibility>{int(shown)}</visibility>")
+
+
+# --- B-044: one label per climb area -------------------------------------------------------------
+
+
+def test_each_climb_area_has_one_label_listing_every_route_from_it_with_its_own_height(
+    tmp_path: Path,
+) -> None:
+    from comp_prep.routes.output import Maps, used_styles_are_defined, write_kml
+
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)])
+    third = Area(3, *_north(20_000, B), 10)
+    busy = dataclasses.replace(route, hops=route.hops * 3)  # 15 flights: listed first
+    other = dataclasses.replace(route, number=2, end=third)
+    target = _field("T", _east(2_000, B))
+    v1 = route_view(busy, _heights(list(busy.path), [target]), _routes_settings())
+    v2 = route_view(other, _heights(list(other.path), []), _routes_settings())  # no field: trap
+    assert v1.heights.commit_m_msl is not None and v2.trap
+    maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=[],
+                single_events=[], routes=[v2, v1], route_map_min=5)  # fmt: skip
+
+    write_kml(maps, Grid.from_settings(_routes_settings()), tmp_path / "r.kml", traffic_min=30,
+              thermal_min=5)  # fmt: skip
+
+    kml = (tmp_path / "r.kml").read_text(encoding="utf-8")
+    assert used_styles_are_defined(kml) == set()
+    label = f"T1 → T2 {v1.heights.commit_m_msl:.0f} m · T3 no field TRAP"
+    names = re.findall(r"<name>([^<]*)</name>", kml)
+    assert names.count(label) == 1 and "T2" in names and "T3" in names
+    assert not any(
+        n.startswith("R1 ") or n.startswith("R2 ") for n in names if "no return" not in n
+    )
+    start = kml.index(f"<name>{label}</name>")
+    assert "#route_trap_label" in kml[start : kml.index("</Placemark>", start)]
+
+
+def test_an_area_label_never_shows_a_height_other_than_each_routes_own() -> None:
+    from comp_prep.routes.output import area_label
+
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)])
+    far = dataclasses.replace(route, number=2, end=Area(3, *_east(30_000, B), 10))
+    low = route_view(route, _heights(list(route.path), [_field("N", _east(1_000, B))]),
+                     _routes_settings())  # fmt: skip
+    high = route_view(far, _heights(list(far.path), [_field("F", _east(31_000, B))]),
+                      _routes_settings())  # fmt: skip
+    assert low.heights.commit_m_msl is not None and high.heights.commit_m_msl is not None
+    assert low.heights.commit_m_msl < high.heights.commit_m_msl
+
+    text = area_label(route.start, [low, high])
+
+    assert f"T2 {low.heights.commit_m_msl:.0f} m" in text
+    assert f"T3 {high.heights.commit_m_msl:.0f} m" in text
+
+
+def test_busy_and_quiet_routes_from_one_area_get_separate_labels_in_their_own_layers(
+    tmp_path: Path,
+) -> None:
+    from comp_prep.routes.output import Maps, write_kml
+
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)])  # 5 flights: quiet
+    busy = dataclasses.replace(route, hops=route.hops * 2)  # 10 flights: busy
+    quiet = dataclasses.replace(route, number=2, end=Area(3, *_north(20_000, B), 10))
+    fields = [_field("T", _east(2_000, B)), _field("U", _north(21_000, B))]
+    vb = route_view(busy, _heights(list(busy.path), fields), _routes_settings())
+    vq = route_view(quiet, _heights(list(quiet.path), fields), _routes_settings())
+    maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=[],
+                single_events=[], routes=[vb, vq], route_map_min=10)  # fmt: skip
+
+    write_kml(maps, Grid.from_settings(_routes_settings()), tmp_path / "r.kml", traffic_min=30,
+              thermal_min=5)  # fmt: skip
+
+    kml = (tmp_path / "r.kml").read_text(encoding="utf-8")
+    busy_label = f"T1 → T2 {vb.heights.commit_m_msl:.0f} m"
+    quiet_label = f"T1 → T3 {vq.heights.commit_m_msl:.0f} m"
+    shown = kml[kml.index("<name>Routes: 1 flown") : kml.index("<name>Routes: 1 more")]
+    hidden = kml[kml.index("<name>Routes: 1 more") : kml.index("<name>Routes: points")]
+    assert f"<name>{busy_label}</name><visibility>1</visibility>" in shown
+    assert f"<name>{quiet_label}</name><visibility>0</visibility>" in hidden
+    assert "T3" not in re.findall(r"<name>(T1[^<]*)</name>", shown)[0]
+    assert "T2" not in re.findall(r"<name>(T1[^<]*)</name>", hidden)[0]
