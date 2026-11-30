@@ -29,12 +29,13 @@ from comp_prep.routes.commit import (
     path_required_height,
     route_heights,
 )
-from comp_prep.routes.flight import ENGINE_SAVE, OUTLANDING, Event
+from comp_prep.routes.flight import AIRFIELD_LANDING, ENGINE_SAVE, OUTLANDING, Event
 from comp_prep.routes.grid import Grid
 from comp_prep.routes.hops import Hop, extract_hops, resample
 from comp_prep.routes.inputs import ClimbRow
 from comp_prep.routes.network import (
     Area,
+    Route,
     build_routes,
     climb_areas,
     distance_to_path_m,
@@ -225,10 +226,28 @@ def _areas() -> list[Area]:
     return [Area(1, *A, 10), Area(2, *B, 10)]
 
 
+def _routes(
+    hops: list[Hop],
+    failures: list[Event] | None = None,
+    climbs: dict[str, list[ClimbRow]] | None = None,
+) -> list[Route]:
+    """build_routes with each flight's climbs taken from its hops unless given."""
+    all_climbs: dict[str, list[ClimbRow]] = {}
+    for h in hops:
+        for c in (h.from_climb, h.to_climb):
+            if c not in all_climbs.setdefault(h.flight_id, []):
+                all_climbs[h.flight_id].append(c)
+    all_climbs.update(climbs or {})
+    return build_routes(_areas(), hops, failures or [], _routes_settings(), all_climbs)
+
+
+FIVE_DAYS = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
+
+
 def test_glides_by_five_flights_on_three_days_are_a_route_with_a_median_path() -> None:
     days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
     hops = [_hop(f"f{i}", d, fast=i < 2) for i, d in enumerate(days)]
-    (route,) = build_routes(_areas(), hops, [], _routes_settings())
+    (route,) = _routes(hops)
     assert route.name == "R1" and route.start.name == "T1" and route.end.name == "T2"
     assert route.flights == 5 and route.days == 3 and route.fast_flights == 2
     assert route.path == median_path([h.path for h in hops]) and route.reached_share == 1.0
@@ -236,14 +255,14 @@ def test_glides_by_five_flights_on_three_days_are_a_route_with_a_median_path() -
 
 def test_one_days_gaggle_is_not_a_route() -> None:
     hops = [_hop(f"f{i}", DAY) for i in range(8)]
-    assert build_routes(_areas(), hops, [], _routes_settings()) == []
+    assert _routes(hops) == []
 
 
 def test_one_flight_counts_once_per_route() -> None:
     days = [DAY, date(2026, 8, 11), date(2026, 8, 12), DAY]
     hops = [_hop(f"f{i}", d) for i, d in enumerate(days)]
     hops += [_hop("f0", DAY, t0=50_000.0)]  # the same flight again: still 4 flights
-    assert build_routes(_areas(), hops, [], _routes_settings()) == []
+    assert _routes(hops) == []
 
 
 def test_landing_out_on_the_way_lowers_the_reached_share() -> None:
@@ -252,7 +271,7 @@ def test_landing_out_on_the_way_lowers_the_reached_share() -> None:
     loser = _hop("lost", DAY, t0=30_000.0)  # climbed twice in A, then landed halfway to B
     hops.append(dataclasses.replace(loser, to_climb=_climb(_north(2_000, A), 31_000)))
     failure = Event(OUTLANDING, DAY, *_east(14_000), "x", utc_s=33_000.0, flight_id="lost")
-    (route,) = build_routes(_areas(), hops, [failure], _routes_settings())
+    (route,) = _routes(hops, [failure])
     assert route.failed == 1 and route.reached_share == pytest.approx(5 / 6)
 
 
@@ -262,7 +281,7 @@ def test_landing_out_after_the_route_counts_for_the_trap_warning() -> None:
     after = [Event(kind, DAY, *_east(10_000, B), "x", utc_s=45_000.0, flight_id=f"f{i}")
              for i, kind in enumerate((OUTLANDING, ENGINE_SAVE, OUTLANDING))]  # fmt: skip
     far = Event(OUTLANDING, DAY, *_east(40_000, B), "x", utc_s=45_000.0, flight_id="f3")
-    (route,) = build_routes(_areas(), hops, [*after, far], _routes_settings())
+    (route,) = _routes(hops, [*after, far])
     assert route.landed_out_after == 3  # the one 40 km beyond the end does not count
     heights = _heights(list(route.path), [_field("F", _east(5_000, B))])
     view = route_view(route, heights, _routes_settings())
@@ -274,8 +293,7 @@ def test_landing_out_after_the_route_counts_for_the_trap_warning() -> None:
 
 def test_route_without_a_field_at_the_end_is_a_trap() -> None:
     days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
-    (route,) = build_routes(_areas(), [_hop(f"f{i}", d) for i, d in enumerate(days)], [],
-                            _routes_settings())  # fmt: skip
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(days)])
     view = route_view(route, _heights(list(route.path), []), _routes_settings())
     assert view.trap_reasons == (NO_FIELD_TRAP,)
 
@@ -342,7 +360,7 @@ def test_route_appears_in_kml_and_csv_with_commit_height_return_point_and_fields
 
     days = [DAY, DAY, date(2026, 8, 11), date(2026, 8, 12), date(2026, 8, 12)]
     hops = [_hop(f"SECRETID{i}", d, fast=i < 3) for i, d in enumerate(days)]
-    (route,) = build_routes(_areas(), hops, [], _routes_settings())
+    (route,) = _routes(hops)
     home, target = _field("HOME", A), _field("TARGET", _east(5_000, B), colour="green")
     view = route_view(route, _heights(list(route.path), [home, target]), _routes_settings())
     maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=[], single_events=[],
@@ -363,3 +381,90 @@ def test_route_appears_in_kml_and_csv_with_commit_height_return_point_and_fields
     rows = (tmp_path / "routes.csv").read_text(encoding="utf-8").splitlines()
     assert rows[1].startswith("R1,T1,T2,") and ",TARGET,5.0," in rows[1]
     assert "SECRETID" not in "\n".join(rows) and "SECRETID" not in kml
+
+
+# --- review round 1 (step 2) ---------------------------------------------------------------------
+
+
+def test_pilot_who_climbed_once_and_landed_out_on_the_way_lowers_the_reached_share() -> None:
+    # Regression (review CRITICAL): one climb in A after the start, no glide from climb to climb,
+    # landed halfway to B. It must count as not reached.
+    hops = [_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)]
+    landed = Event(OUTLANDING, DAY, *_east(14_000), "x", utc_s=33_000.0, flight_id="once")
+    (route,) = _routes(hops, [landed], {"once": [_climb(A, 30_000.0)]})
+    assert route.failed == 1 and route.reached_share == pytest.approx(5 / 6)
+
+
+def test_landing_at_another_airfield_on_the_way_is_not_reaching_the_end() -> None:
+    hops = [_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)]
+    landed = Event(AIRFIELD_LANDING, DAY, *_east(12_000), "landed at X", utc_s=33_000.0,
+                   flight_id="af", place="X")  # fmt: skip
+    (route,) = _routes(hops, [landed], {"af": [_climb(A, 30_000.0)]})
+    assert route.failed == 0 and route.failed_at_airfield == 1
+    assert route.reached_share == pytest.approx(5 / 6)
+
+
+def test_a_flight_that_reached_the_end_never_counts_as_failed_on_the_same_route() -> None:
+    hops = [_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)]
+    later = Event(OUTLANDING, DAY, *_east(14_000), "x", utc_s=60_000.0, flight_id="f0")
+    (route,) = _routes(hops, [later], {"f0": [*_routes_climbs(hops[0]), _climb(A, 55_000.0)]})
+    assert route.failed == 0 and route.reached_share == 1.0
+
+
+def _routes_climbs(hop: Hop) -> list[ClimbRow]:
+    return [hop.from_climb, hop.to_climb]
+
+
+@pytest.mark.parametrize(
+    ("flights", "landed", "trap"),
+    [(15, 3, True), (16, 3, False), (5, 2, False), (5, 3, True)],
+)
+def test_trap_needs_twenty_percent_and_at_least_three_cases(
+    flights: int, landed: int, trap: bool
+) -> None:
+    # 3 of 15 = 20 % -> trap; 3 of 16 = 18.75 % -> no; 2 of 5 = 40 % but only 2 cases -> no.
+    days = [date(2026, 8, 10 + i % 3) for i in range(flights)]
+    hops = [_hop(f"f{i}", d) for i, d in enumerate(days)]
+    after = [Event(OUTLANDING, DAY, *_east(5_000, B), "x", utc_s=45_000.0, flight_id=f"f{i}")
+             for i in range(landed)]  # fmt: skip
+    (route,) = _routes(hops, after)
+    view = route_view(route, _heights(list(route.path), [_field("F", _east(5_000, B))]),
+                      _routes_settings())  # fmt: skip
+    assert view.trap is trap
+
+
+def test_fast_pilots_heights_are_printed_beside_the_commit_height_and_too_few_is_said() -> None:
+    from comp_prep.routes.output import route_lines
+
+    hops = [_hop(f"f{i}", d, fast=i < 3, start_m=2400.0 + 100 * i)
+            for i, d in enumerate(FIVE_DAYS)]  # fmt: skip
+    (route,) = _routes(hops)
+    view = route_view(route, _heights(list(route.path), [_field("F", _east(5_000, B))]),
+                      _routes_settings())  # fmt: skip
+    text = " ".join(route_lines(view, ""))
+    assert "fast pilots left at 2500 m (median of 3) and arrived at 1500 m (median of 3)" in text
+    assert "all pilots left at 2600 m (median of 5) and arrived at 1500 m (median of 5)" in text
+    few = [_hop(f"f{i}", d, fast=i < 2) for i, d in enumerate(FIVE_DAYS)]
+    (route,) = _routes(few)
+    view = route_view(route, _heights(list(route.path), []), _routes_settings())
+    assert "fast pilots left at too few flights with known heights (2)" in " ".join(
+        route_lines(view, "")
+    )
+
+
+def test_csv_says_in_words_when_the_point_of_no_return_is_at_the_start(tmp_path: Path) -> None:
+    from comp_prep.routes.output import Maps, write_routes_csv
+
+    (route,) = _routes([_hop(f"f{i}", d) for i, d in enumerate(FIVE_DAYS)])
+    # "At the start" (e.g. unknown terrain on the way back) set directly: what the CSV says.
+    reached = route_view(route, _heights(list(route.path), [_field("T", _east(2_000, B))]),
+                         _routes_settings())  # fmt: skip
+    view = dataclasses.replace(
+        reached, heights=dataclasses.replace(reached.heights, pnr_along_m=None, pnr_whole_way=False)
+    )
+    no_field = route_view(route, _heights(list(route.path), []), _routes_settings())
+    maps = Maps(traffic=[], thermals=[], thermals_before_start=[], clusters=[], single_events=[],
+                routes=[view, no_field])  # fmt: skip
+    write_routes_csv(maps, tmp_path / "routes.csv")
+    text = (tmp_path / "routes.csv").read_text(encoding="utf-8")
+    assert ",at the start," in text and ",n/a (no commit height)," in text

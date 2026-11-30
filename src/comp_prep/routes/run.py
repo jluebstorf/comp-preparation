@@ -176,7 +176,13 @@ def run_routes(
     found, single = clusters(events + lows.events, settings.cluster_m)
     fast = {f.flight_id for f in flights if f.fast}
     areas = climb_areas(on_task, grid, settings)
-    network = build_routes(areas, hops, [e for e in events if is_failure(e)], settings)
+    climbs_by_flight: dict[str, list[ClimbRow]] = {}
+    for fid, climb in on_task:
+        climbs_by_flight.setdefault(fid, []).append(climb)
+    network = build_routes(
+        areas, hops, [e for e in events if is_failure(e)], settings, climbs_by_flight
+    )
+    no_start = sum(1 for f in flights if f.flight_id in traffic and f.start_utc_s is None)
     views = []
     for route in network:
         heights = route_heights(route.path, fields, ratio=glide.ratio, terrain=terrain,
@@ -216,6 +222,8 @@ def run_routes(
     lines.append(f"Routes: {len(views)} between {len(areas)} climb areas ({len(hops)} glides "
                  f"from climb to climb); trap warnings: {sum(v.trap for v in views)}; no field at "
                  f"the end: {no_field}")  # fmt: skip
+    if no_start:
+        lines.append(f"  - {no_start} flight(s) without a start time: not used for routes")
     if any(v.heights.terrain_unknown for v in views):
         lines.append("  - some fields left out of commit heights: terrain unknown "
                      "(run comp-prep geo)")  # fmt: skip

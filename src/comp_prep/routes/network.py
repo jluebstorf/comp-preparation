@@ -12,9 +12,12 @@ route (one day's gaggle is not a pattern; PO, 2026-11-30). One hop per flight co
 The typical path is the median, point by point, of the hops' resampled paths. Numbered R1, R2,
 ... by flights.
 
-**Reached share**: a flight whose last climb before an outlanding or engine save lies in A, and
-whose landing (or engine start) is within ``area_radius_m`` of a route's path from A, failed on
-that route (the nearest such route). Reached share = flights that reached B / (those + failed).
+**Reached share**: a flight whose last climb (any climb of the minimum gain after its start, not
+only those of its glides: a pilot who climbed once and then landed out counts) before an
+outlanding, engine save or landing at another airfield lies in A, and whose landing (or engine
+start) is within ``area_radius_m`` of a route's path from A, did not reach the end of that route
+(the nearest such route). A flight that is among the route's own flights never counts as
+failed on it. Reached share = flights that reached B / (those + those that did not).
 
 **Trap count**: of the route's flights, those with an outlanding or engine save after arriving in
 B and within ``trap_after_m`` of B's centre (spec 005, AC5).
@@ -30,7 +33,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from comp_prep.geo.geometry import distance_m
-from comp_prep.routes.flight import ENGINE_SAVE, OUTLANDING, Event
+from comp_prep.routes.flight import AIRFIELD_LANDING, ENGINE_SAVE, OUTLANDING, Event
 from comp_prep.routes.grid import Grid
 from comp_prep.routes.hops import Hop, Point
 from comp_prep.routes.inputs import ClimbRow
@@ -58,6 +61,7 @@ class Route:
     hops: tuple[Hop, ...]  # one per flight
     path: tuple[Point, ...]  # typical (median) path
     failed: int  # flights that set off from the start area this way and landed out before it
+    failed_at_airfield: int  # ... and landed at another airfield before it
     landed_out_after: int  # of the route's flights: outlanding within trap_after_m after the end
 
     @property
@@ -78,7 +82,7 @@ class Route:
 
     @property
     def reached_share(self) -> float:
-        return self.flights / (self.flights + self.failed)
+        return self.flights / (self.flights + self.failed + self.failed_at_airfield)
 
     @property
     def length_m(self) -> float:
@@ -146,9 +150,14 @@ def median_path(paths: list[tuple[Point, ...]]) -> tuple[Point, ...]:
 
 
 def build_routes(
-    areas: list[Area], hops: list[Hop], failures: list[Event], settings: Settings
+    areas: list[Area],
+    hops: list[Hop],
+    failures: list[Event],
+    settings: Settings,
+    climbs: dict[str, list[ClimbRow]],
 ) -> list[Route]:
-    """``failures``: outlandings and engine saves (with flight id and time)."""
+    """``failures``: outlandings, engine saves and landings at other airfields (with flight id
+    and time). ``climbs``: each flight's climbs of the minimum gain after its start."""
     centres = [(a.lat_deg, a.lon_deg) for a in areas]
 
     def area_of(climb: ClimbRow) -> Area | None:
@@ -171,7 +180,7 @@ def build_routes(
         chosen = tuple(sorted(per_flight.values(), key=lambda h: (h.day, h.flight_id)))
         path = median_path([h.path for h in chosen])
         candidates.append((by_number[start_no], by_number[end_no], chosen, path))
-    failed = _failed_counts(candidates, hops, failures, area_of, settings)
+    failed = _failed_counts(candidates, climbs, failures, area_of, settings)
     candidates.sort(key=lambda c: (-len(c[2]), c[0].number, c[1].number))
     routes = []
     for n, (a, b, chosen, path) in enumerate(candidates, 1):
@@ -182,7 +191,8 @@ def build_routes(
                 b,
                 chosen,
                 path,
-                failed.get((a.number, b.number), 0),
+                failed.get((a.number, b.number, OUTLANDING), 0),
+                failed.get((a.number, b.number, AIRFIELD_LANDING), 0),
                 _landed_out_after(b, chosen, failures, settings),
             )
         )
@@ -191,32 +201,31 @@ def build_routes(
 
 def _failed_counts(
     candidates: list[tuple[Area, Area, tuple[Hop, ...], tuple[Point, ...]]],
-    hops: list[Hop],
+    climbs: dict[str, list[ClimbRow]],
     failures: list[Event],
     area_of: Callable[[ClimbRow], Area | None],
     settings: Settings,
-) -> dict[tuple[int, int], int]:
-    """Per (start, end) area numbers: flights that left the start area on that route and
-    landed out (or started the engine) before reaching the end."""
-    last_climb: dict[str, list[tuple[float, ClimbRow]]] = defaultdict(list)
-    for hop in hops:
-        last_climb[hop.flight_id].append((hop.to_climb.end_utc_s, hop.to_climb))
-        last_climb[hop.flight_id].append((hop.from_climb.end_utc_s, hop.from_climb))
-    counted: dict[tuple[int, int], set[str]] = defaultdict(set)
+) -> dict[tuple[int, int, str], int]:
+    """Per (start, end) area numbers and OUTLANDING (field or engine) / AIRFIELD_LANDING: flights
+    that left the start area on that route and did not reach the end."""
+    counted: dict[tuple[int, int, str], set[str]] = defaultdict(set)
     for event in failures:
-        before = [c for end, c in last_climb.get(event.flight_id, []) if end <= event.utc_s]
+        before = [c for c in climbs.get(event.flight_id, []) if c.end_utc_s <= event.utc_s]
         if not before:
-            continue
-        climb = max(before, key=lambda c: c.end_utc_s)
-        start = area_of(climb)
+            continue  # no climb after its start: it never set off on a route from an area
+        start = area_of(max(before, key=lambda c: c.end_utc_s))
         if start is None:
             continue
-        options = [(distance_to_path_m((event.lat_deg, event.lon_deg), path), a, b)
-                   for a, b, _, path in candidates if a == start]  # fmt: skip
+        options = [(distance_to_path_m((event.lat_deg, event.lon_deg), path), a, b, chosen)
+                   for a, b, chosen, path in candidates if a == start]  # fmt: skip
         options = [o for o in options if o[0] <= settings.area_radius_m]
-        if options:
-            _, a, b = min(options, key=lambda o: (o[0], o[2].number))
-            counted[(a.number, b.number)].add(event.flight_id)
+        if not options:
+            continue
+        _, a, b, chosen = min(options, key=lambda o: (o[0], o[2].number))
+        if any(h.flight_id == event.flight_id for h in chosen):
+            continue  # it reached the end of this route (e.g. on its way out)
+        group = AIRFIELD_LANDING if event.kind == AIRFIELD_LANDING else OUTLANDING
+        counted[(a.number, b.number, group)].add(event.flight_id)
     return {k: len(v) for k, v in counted.items()}
 
 
@@ -227,7 +236,8 @@ def _landed_out_after(
     landed = {
         e.flight_id
         for e in failures
-        if e.flight_id in arrived
+        if e.kind in (OUTLANDING, ENGINE_SAVE)
+        and e.flight_id in arrived
         and e.utc_s > arrived[e.flight_id]
         and distance_m(e.lat_deg, e.lon_deg, end.lat_deg, end.lon_deg) <= settings.trap_after_m
     }
@@ -235,4 +245,5 @@ def _landed_out_after(
 
 
 def is_failure(event: Event) -> bool:
-    return event.kind in (OUTLANDING, ENGINE_SAVE)
+    """Events that end (or would have ended) a flight short of where it was going."""
+    return event.kind in (OUTLANDING, ENGINE_SAVE, AIRFIELD_LANDING)

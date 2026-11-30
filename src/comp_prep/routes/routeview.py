@@ -35,9 +35,14 @@ class RouteView:
         return bool(self.trap_reasons)
 
 
+MIN_OBSERVED_FLIGHTS = 3  # fewer: "too few" (one pilot's height is no typical value)
+
+
 def _observed(values: list[float | None]) -> Observed:
     known = [v for v in values if v is not None]
-    return Observed(statistics.median(known) if known else None, len(known))
+    if len(known) < MIN_OBSERVED_FLIGHTS:
+        return Observed(None, len(known))
+    return Observed(statistics.median(known), len(known))
 
 
 def trap_reasons(route: Route, heights: RouteHeights, settings: Settings) -> tuple[str, ...]:

@@ -16,7 +16,7 @@ from comp_prep.geo.safety import SafeLandable
 from comp_prep.routes.flight import AIRFIELD_LANDING, ENGINE_SAVE, LOW_SAVE, OUTLANDING, Event
 from comp_prep.routes.grid import Grid
 from comp_prep.routes.maps import Cluster, ThermalSquare, TrafficSquare, danger_group
-from comp_prep.routes.routeview import RouteView
+from comp_prep.routes.routeview import Observed, RouteView
 
 # KML colours are aabbggrr.
 # Traffic: see-through yellow -> red bands (PO, 2026-11-30: the corridors must stand out).
@@ -250,9 +250,16 @@ def _m(value: float | None) -> str:
     return "unknown" if value is None else f"{value:.0f} m"
 
 
+def _obs(o: Observed) -> str:
+    if o.median_m_msl is None:
+        return f"too few flights with known heights ({o.flights})"
+    return f"{o.median_m_msl:.0f} m (median of {o.flights})"
+
+
 def field_text(f: SafeLandable) -> str:
     extra = [w for w in f.warnings] + ([f.rating_note] if f.rating_note else [])
-    kind = f"{f.kind}{', emergency only (Kat C)' if f.emergency_only else ''}"
+    colour = f", {f.colour}" if f.colour else ""
+    kind = f"{f.kind}{colour}{', emergency only (Kat C)' if f.emergency_only else ''}"
     return (f"{f.name} ({kind}, {f.field_elevation_m:.0f} m, {f.basis})"
             + (f" - caution: {'; '.join(extra)}" if extra else ""))  # fmt: skip
 
@@ -262,7 +269,8 @@ def route_lines(v: RouteView, assumptions: str) -> list[str]:
     lines = [
         f"{r.name}: {r.start.name} -> {r.end.name}, {r.length_m / 1000:.0f} km. {r.flights} "
         f"flights on {r.days} days ({r.fast_flights} fast); {r.reached_share:.0%} of those who "
-        f"set off this way reached the end ({r.failed} landed out before it).",
+        f"set off this way reached the end ({r.failed} landed out or used the engine before "
+        f"it, {r.failed_at_airfield} landed at another airfield).",
     ]
     if h.commit_m_msl is None or h.commit_field is None:
         lines.append(f"Commit height: none - {h.no_field_reason}.")
@@ -282,15 +290,14 @@ def route_lines(v: RouteView, assumptions: str) -> list[str]:
         else:
             lines.append(
                 f"Point of no return: {h.pnr_along_m / 1000:.0f} km from the start "
-                f"(back to {h.start_field.name}); after it you must reach the end."
+                f"(back to {h.start_field.name}); after it you must reach {h.commit_field.name}."
             )
     if h.terrain_unknown:
         lines.append("Note: a field was left out because the terrain on its way is unknown.")
     lines.append(
         f"Observed (other pilots, never a safety height): fast pilots left at "
-        f"{_m(v.fast_start.median_m_msl)} (median of {v.fast_start.flights}) and arrived at "
-        f"{_m(v.fast_arrival.median_m_msl)}; all pilots left at {_m(v.all_start.median_m_msl)} "
-        f"(median of {v.all_start.flights})."
+        f"{_obs(v.fast_start)} and arrived at {_obs(v.fast_arrival)}; all pilots left at "
+        f"{_obs(v.all_start)} and arrived at {_obs(v.all_arrival)}."
     )
     if v.trap:
         lines.append("TRAP WARNING: " + "; ".join(v.trap_reasons) + ".")
@@ -353,28 +360,42 @@ def write_routes_csv(maps: Maps, path: Path) -> None:
         w = csv.writer(f)
         w.writerow(["route", "from_area", "to_area", "from_lat", "from_lon", "to_lat", "to_lon",
                     "length_km", "flights", "days", "fast_flights", "reached_share",
+                    "landed_out_before_end", "landed_at_airfield_before_end",
                     "commit_m_msl_gps", "commit_field", "commit_field_km_from_end",
                     "commit_field_basis", "limited_by",
                     "no_field_reason", "point_of_no_return_km", "back_to_field", "trap",
                     "trap_reasons", "fast_start_median_m", "fast_start_flights",
-                    "fast_arrival_median_m", "all_start_median_m", "all_start_flights",
-                    "fields_along"])  # fmt: skip
+                    "fast_arrival_median_m", "fast_arrival_flights", "all_start_median_m",
+                    "all_start_flights", "all_arrival_median_m", "all_arrival_flights",
+                    "terrain_unknown", "fields_along"])  # fmt: skip
         for v in maps.routes:
             r, h = v.route, v.heights
-            pnr = ("whole way" if h.pnr_whole_way else
-                   "" if h.pnr_along_m is None else f"{h.pnr_along_m / 1000:.1f}")  # fmt: skip
+            if h.commit_m_msl is None:
+                pnr = "n/a (no commit height)"
+            elif h.start_field is None:
+                pnr = "no field near the start in reach"
+            elif h.pnr_whole_way:
+                pnr = "none (way back open the whole way)"
+            elif h.pnr_along_m is None:
+                pnr = "at the start"
+            else:
+                pnr = f"{h.pnr_along_m / 1000:.1f}"
             w.writerow([
                 r.name, r.start.name, r.end.name, f"{r.path[0][0]:.5f}", f"{r.path[0][1]:.5f}",
                 f"{r.path[-1][0]:.5f}", f"{r.path[-1][1]:.5f}", f"{r.length_m / 1000:.1f}",
-                r.flights, r.days, r.fast_flights, f"{r.reached_share:.2f}",
+                r.flights, r.days, r.fast_flights, f"{r.reached_share:.2f}", r.failed,
+                r.failed_at_airfield,
                 "" if h.commit_m_msl is None else f"{h.commit_m_msl:.0f}",
                 h.commit_field.name if h.commit_field else "",
                 "" if h.field_from_end_m is None else f"{h.field_from_end_m / 1000:.1f}",
                 h.commit_field.basis if h.commit_field else "", h.limited_by, h.no_field_reason,
                 pnr, h.start_field.name if h.start_field else "", "yes" if v.trap else "no",
                 "; ".join(v.trap_reasons), _csv_m(v.fast_start.median_m_msl), v.fast_start.flights,
-                _csv_m(v.fast_arrival.median_m_msl), _csv_m(v.all_start.median_m_msl),
-                v.all_start.flights, "; ".join(field_text(f) for f in h.fields_along),
+                _csv_m(v.fast_arrival.median_m_msl), v.fast_arrival.flights,
+                _csv_m(v.all_start.median_m_msl), v.all_start.flights,
+                _csv_m(v.all_arrival.median_m_msl), v.all_arrival.flights,
+                "yes" if h.terrain_unknown else "no",
+                "; ".join(field_text(f) for f in h.fields_along),
             ])  # fmt: skip
 
 
