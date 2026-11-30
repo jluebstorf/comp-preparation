@@ -14,7 +14,14 @@ import pytest
 
 from comp_prep.geo.geometry import destination, distance_m
 from comp_prep.geo.safety import AirfieldPosition
-from comp_prep.routes.flight import AIRFIELD_LANDING, LOW_SAVE, OUTLANDING, Event, LowPoint
+from comp_prep.routes.flight import (
+    AIRFIELD_LANDING,
+    ENGINE_SAVE,
+    LOW_SAVE,
+    OUTLANDING,
+    Event,
+    LowPoint,
+)
 from comp_prep.routes.grid import Grid
 from comp_prep.routes.inputs import ClimbRow, fast_flights, local_text_to_utc_s
 from comp_prep.routes.maps import (
@@ -239,6 +246,15 @@ def test_events_chained_within_3_km_form_a_cluster_of_one_kind() -> None:
     assert cluster.kind == OUTLANDING and len(cluster.events) == 3 and cluster.days == 2
     assert distance_m(cluster.lat_deg, cluster.lon_deg, *destination(*P, 90.0, 2500)) < 50
     assert sorted(e.kind for e in single) == [LOW_SAVE, OUTLANDING]
+
+
+def test_engine_save_and_field_outlanding_close_together_are_one_cluster() -> None:
+    events = [_event(OUTLANDING, 0), _event(ENGINE_SAVE, 1000), _event(LOW_SAVE, 500)]
+    found, single = clusters(events, 3000.0)
+    (cluster,) = found
+    assert cluster.kind == OUTLANDING
+    assert sorted(e.kind for e in cluster.events) == [ENGINE_SAVE, OUTLANDING]
+    assert [e.kind for e in single] == [LOW_SAVE]
 
 
 def test_landings_at_the_home_airfield_are_not_events() -> None:

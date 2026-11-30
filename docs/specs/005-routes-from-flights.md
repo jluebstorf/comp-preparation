@@ -166,5 +166,14 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
   judged); found once on the real data (a log without a GPS height on the ground).
 - Airfield positions for "where did the flight end" come from `airfields_for_flight_ends` in
   `geo/safety.py`: positions only, never used for safety heights.
+- **Engine saves cluster with field outlandings** (both are outlandings) and share one layer;
+  their own icon stays.
+- **Heights only from trusted logs** (ADR-0011 condition 1, as for the cards): a log that is not
+  reliable, has an uncertain altitude or an unknown GPS datum gives no low points and no climb
+  tops; its positions still count. A low point without a GPS height is counted, never dropped.
+- If more than 20 % of the flights cannot be used, the command stops and keeps the old maps.
+  What was analysed and left out is written into the KML description and `summary.txt` ("an
+  empty area means no recorded event, not a safe area").
 - First real run (547 flights): 11 field outlandings, 22 engine saves, 8 landings at other
-  airfields, 3 low saves, 7 danger clusters; 5,146 climbs after the start, 2,062 before.
+  airfields, 1 low save; 53 flights without trusted heights (their low points not judged);
+  5,146 climbs after the start, 2,062 before.

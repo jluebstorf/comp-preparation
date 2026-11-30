@@ -6,6 +6,7 @@ Simulated flights only (igc_fixtures.Sim); no real logs, names or competition nu
 from __future__ import annotations
 
 import dataclasses
+import math
 from datetime import date
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from comp_prep.routes.flight import (
     analyse_flight,
 )
 from comp_prep.routes.grid import Grid
-from comp_prep.routes.inputs import ClimbRow, EngineRow, FlightInput
+from comp_prep.routes.inputs import ClimbRow, EngineRow, FlightInput, read_flights
 from comp_prep.routes.run import run_routes
 from comp_prep.routes.settings import Settings, read_settings
 
@@ -101,7 +102,7 @@ def test_flight_that_did_not_finish_and_ends_away_from_airfields_is_an_outlandin
     (event,) = result.events
     assert event.kind == OUTLANDING and event.day == DAY
     assert distance_m(event.lat_deg, event.lon_deg, *built.landing) < 100
-    assert event.detail == "last climb ended at 2000 m, 0 km from the landing"
+    assert event.detail == "last climb ended at 2000 m, near the landing"
     assert result.takeoff_airfield == "RIETI"
 
 
@@ -186,6 +187,38 @@ def test_low_point_is_the_lowest_gps_height_just_before_the_climb(tmp_path: Path
     assert low.climb_gain_m == 600.0 and low.climb_minutes == 5.0
 
 
+def test_flight_without_checked_altitude_gives_no_heights(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    result = analyse_flight(_flight(built, altitude_checked=False), built.track, [RIETI],
+                            _grid(), _settings())  # fmt: skip
+    assert not result.heights_used and result.low_points == []
+    assert [math.isnan(c.top_gps_m) for c in result.climbs_after_release] == [True]
+    (event,) = result.events  # positions still count
+    assert event.kind == OUTLANDING and "unknown height" in event.detail
+
+
+def test_log_without_gps_datum_gives_no_heights(tmp_path: Path) -> None:
+    # Datum not stated and no pressure height to compare with on the ground: ADR-0011.
+    built = _build(tmp_path)
+    pressure = built.track.alt_pressure_m.copy()
+    pressure[:] = float("nan")
+    track = dataclasses.replace(built.track, gps_datum_declared=False, alt_pressure_m=pressure)
+    result = analyse_flight(_flight(built), track, [RIETI], _grid(), _settings())
+    assert not result.heights_used and result.low_points == []
+
+
+def test_low_point_without_gps_height_is_counted_not_dropped(tmp_path: Path) -> None:
+    built = _build(tmp_path)
+    track = built.track
+    t = track.t_s
+    window = (t >= built.climb[0] - 200) & (t <= built.climb[0] + 100)
+    gps = track.alt_gps_m.copy()
+    gps[window] = float("nan")
+    no_gps = dataclasses.replace(track, alt_gps_m=gps)
+    result = analyse_flight(_flight(built), no_gps, [RIETI], _grid(), _settings())
+    assert result.low_points == [] and result.low_points_without_gps == 1
+
+
 def test_small_climbs_and_climbs_before_release_are_left_out(tmp_path: Path) -> None:
     built = _build(tmp_path)
     small = ClimbRow(built.climb[0], built.climb[1], 42.0, 13.0, 150.0, 1.0, 1500.0, 14.0)
@@ -199,18 +232,24 @@ def test_small_climbs_and_climbs_before_release_are_left_out(tmp_path: Path) -> 
 # --- comp-prep routes end to end ---------------------------------------------------------------
 
 
-def _databases(tmp_path: Path, built: Built) -> tuple[Path, Path, Path, Path, Path]:
+def _databases(
+    tmp_path: Path, built: Built, n: int = 3, *, two_classes: bool = False
+) -> tuple[Path, Path, Path, Path, Path]:
+    """``n`` copies of the simulated flight: the first did not finish, the others finished
+    (speeds 100, 120, ...). ``two_classes``: the first is also scored in a second class, where
+    it finished with an earlier start."""
     inbox = tmp_path / "inbox"
     (inbox / "c").mkdir(parents=True)
     log = (tmp_path / "f.igc").read_text(encoding="latin-1")
     flights_db, catalogue_db, geo_db = (tmp_path / n for n in ("f.duckdb", "c.duckdb", "g.duckdb"))
     with duckdb.connect(str(flights_db)) as con:
         con.execute(FLIGHTS_SCHEMA)
-        for i in range(3):
+        for i in range(n):
             fid, file = f"c|{i}|X{i}", f"c/f{i}.igc"
             (inbox / file).write_text(log, encoding="latin-1")
             con.execute("INSERT INTO flights (flight_id, file, day, wingspan_m, qnh_hpa, "
-                        "release_local_h) VALUES (?, ?, ?, 15, 1014, ?)",
+                        "release_local_h, reliable, altitude_uncertain) "
+                        "VALUES (?, ?, ?, 15, 1014, ?, true, false)",
                         [fid, file, DAY, built.glides[0][0] / 3600 + 2])  # fmt: skip
             con.execute("INSERT INTO climbs (flight_id, start_utc_s, end_utc_s, lat_deg, lon_deg, "
                         "gain_m, climb_mps, top_gps_m, start_local_h) VALUES "
@@ -221,11 +260,18 @@ def _databases(tmp_path: Path, built: Built) -> tuple[Path, Path, Path, Path, Pa
                             "VALUES (?, ?, ?)", [fid, start, end])  # fmt: skip
     with duckdb.connect(str(catalogue_db)) as con:
         con.execute(CATALOGUE_SCHEMA)
-        for i, (status, speed) in enumerate((("not_finished", None), ("finished", 100.0),
-                                              ("finished", 120.0))):  # fmt: skip
+        rows: list[tuple[str, str, float | None, str]] = [
+            ("corsa", "not_finished", None, "13:20:00")
+        ]
+        rows += [("corsa", "finished", 80.0 + 20 * i, "13:20:00") for i in range(1, n)]
+        for i, (class_slug, status, speed, start_time) in enumerate(rows):
             con.execute("INSERT INTO results (flight_id, class_slug, day, status, pilot, cn, "
-                        "speed_kmh, start_time) VALUES (?, 'corsa', ?, ?, 'Secret Name', 'ZZ9', "
-                        "?, '13:20:00')", [f"c|{i}|X{i}", DAY, status, speed])  # fmt: skip
+                        "speed_kmh, start_time) VALUES (?, ?, ?, ?, 'Secret Name', 'ZZ9', ?, ?)",
+                        [f"c|{i}|X{i}", class_slug, DAY, status, speed, start_time])  # fmt: skip
+        if two_classes:
+            con.execute("INSERT INTO results (flight_id, class_slug, day, status, speed_kmh, "
+                        "start_time) VALUES ('c|0|X0', 'unificata', ?, 'finished', 90, "
+                        "'13:05:00')", [DAY])  # fmt: skip
     with duckdb.connect(str(geo_db)) as con:
         con.execute(GEO_SCHEMA)
         con.execute("INSERT INTO waypoints (name, kind, landable, lat_deg, lon_deg, "
@@ -269,29 +315,74 @@ def test_routes_command_writes_the_maps_without_names_or_flight_ids(
     assert "Outlandings: 1 in a field, 0 engine save(s); 0 landed at another airfield" in printed
     assert "Routes: not yet" in printed
     files = {p.name: p.read_text(encoding="utf-8") for p in out.iterdir()}
-    assert set(files) == {"routes.kml", "traffic.csv", "thermals.csv", "danger.csv"}
+    assert set(files) == {"routes.kml", "traffic.csv", "thermals.csv", "danger.csv", "summary.txt"}
     for text in [*files.values(), printed]:
         assert "Secret Name" not in text and "ZZ9" not in text and "c|0|X0" not in text
         assert "f0.igc" not in text
     assert (
         "outlanding" in files["danger.csv"]
-        and "Danger: outlandings (field) - 1" in files["routes.kml"]
+        and "Danger: outlandings (field landings and engine saves) - 1" in files["routes.kml"]
     )
     assert ",3,1\n" in files["traffic.csv"]  # 3 flights, 1 fast in some square
     assert files["thermals.csv"].count("after start") == 1  # one square, the 3 climbs
+    assert "An empty area means no recorded event, not a safe area" in files["routes.kml"]
+    assert "Flights: 3 15 m flights, 3 analysed" in files["summary.txt"]
+
+
+def test_flight_scored_in_two_classes_counts_once_finished_with_its_earliest_start(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _build(tmp_path)
+    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(
+        tmp_path, built, two_classes=True
+    )
+    flights = read_flights(flights_db, catalogue_db, 3)
+    first = next(f for f in flights if f.flight_id == "c|0|X0")
+    assert len(flights) == 3 and first.finished and first.fast  # alone (fastest) in its 2nd class
+    assert first.start_utc_s == 11 * 3600 + 5 * 60  # 13:05 local, the earlier of the two
+
+    code = run_routes(settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
+                      catalogue_db=catalogue_db, geo_db=geo_db, inbox=inbox,
+                      terrain_dir=terrain_dir, out=tmp_path / "routes")  # fmt: skip
+
+    printed = capsys.readouterr().out
+    assert code == 0, printed
+    assert "3 analysed (2 fast, 3 finished)" in printed
+    assert "Outlandings: 0 in a field" in printed  # it finished in one class: no outlanding
 
 
 def test_routes_command_reports_missing_logs_and_exits_with_1(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     built = _build(tmp_path)
-    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built)
+    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built, n=6)
     (inbox / "c" / "f1.igc").unlink()
     code = run_routes(settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
                       catalogue_db=catalogue_db, geo_db=geo_db, inbox=inbox,
                       terrain_dir=terrain_dir, out=tmp_path / "routes")  # fmt: skip
     assert code == 1
     assert "1 left out: log file missing" in capsys.readouterr().out
+    assert "1 left out: log file missing" in (tmp_path / "routes" / "summary.txt").read_text()
+
+
+def test_too_many_unusable_flights_stop_the_run_and_keep_the_old_maps(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = _build(tmp_path)
+    flights_db, catalogue_db, geo_db, inbox, terrain_dir = _databases(tmp_path, built)
+    out = tmp_path / "routes"
+    out.mkdir()
+    (out / "routes.kml").write_text("old", encoding="utf-8")
+    (inbox / "c" / "f1.igc").unlink()  # 1 of 3: more than 20 %
+
+    code = run_routes(settings_path=ROOT / "routes" / "settings.toml", flights_db=flights_db,
+                      catalogue_db=catalogue_db, geo_db=geo_db, inbox=inbox,
+                      terrain_dir=terrain_dir, out=out)  # fmt: skip
+
+    printed = capsys.readouterr().out
+    assert code == 1
+    assert "1 of 3 15 m flights could not be used" in printed and "Old maps were left" in printed
+    assert (out / "routes.kml").read_text(encoding="utf-8") == "old"
 
 
 def test_routes_command_stops_clearly_without_databases(

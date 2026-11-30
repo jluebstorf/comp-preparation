@@ -9,12 +9,12 @@ from __future__ import annotations
 import csv
 import html
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from comp_prep.routes.flight import AIRFIELD_LANDING, ENGINE_SAVE, LOW_SAVE, OUTLANDING, Event
 from comp_prep.routes.grid import Grid
-from comp_prep.routes.maps import Cluster, ThermalSquare, TrafficSquare
+from comp_prep.routes.maps import Cluster, ThermalSquare, TrafficSquare, danger_group
 
 # KML colours are aabbggrr.
 TRAFFIC_BINS = [(100, "c00000ff", "100 or more"), (50, "c00060ff", "50-99"),
@@ -31,8 +31,7 @@ DANGER_STYLE = {
     LOW_SAVE: ("ff00ffff", "http://maps.google.com/mapfiles/kml/shapes/arrow-down.png"),
 }
 LAYER_NAMES = {
-    OUTLANDING: "Danger: outlandings (field)",
-    ENGINE_SAVE: "Danger: engine saves (count as outlandings)",
+    OUTLANDING: "Danger: outlandings (field landings and engine saves)",
     AIRFIELD_LANDING: "Danger: landed at another airfield",
     LOW_SAVE: "Danger: low saves",
 }
@@ -45,6 +44,7 @@ class Maps:
     thermals_before_start: list[ThermalSquare]
     clusters: list[Cluster]
     single_events: list[Event]
+    notes: list[str] = field(default_factory=list)  # what was analysed and left out
 
 
 def _hours(h: float) -> str:
@@ -120,11 +120,14 @@ def _danger_folders(maps: Maps) -> list[str]:
         key = kind.replace(" ", "_")
         items = []
         for c in (c for c in maps.clusters if c.kind == kind):
-            name = f"{len(c.events)} x {kind} ({c.days} day{'s' if c.days != 1 else ''})"
-            desc = "; ".join(f"{e.day}: {e.detail}" for e in c.events)
+            engine = sum(e.kind == ENGINE_SAVE for e in c.events)
+            extra = f", {engine} of them engine saves" if engine else ""
+            name = f"{len(c.events)} x {kind} ({c.days} day{'s' if c.days != 1 else ''}{extra})"
+            desc = "; ".join(f"{e.day} {e.kind}: {e.detail}" for e in c.events)
             items.append(_point(c.lat_deg, c.lon_deg, name, desc, f"{key}_big"))
-        for e in (e for e in maps.single_events if e.kind == kind):
-            items.append(_point(e.lat_deg, e.lon_deg, kind, f"{e.day}: {e.detail}", f"{key}_small"))
+        for e in (e for e in maps.single_events if danger_group(e.kind) == kind):
+            style = f"{e.kind.replace(' ', '_')}_small"
+            items.append(_point(e.lat_deg, e.lon_deg, e.kind, f"{e.day}: {e.detail}", style))
         folders.append(_folder(f"{layer} - {len(items)}", items))
     return folders
 
@@ -147,8 +150,16 @@ def write_kml(maps: Maps, grid: Grid, path: Path) -> None:
     path.write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2">'
         "<Document><name>Maps from the 15 m flights (comp-prep routes)</name>"
-        "<description>Heights are GPS heights above sea level. Observed by other pilots: never a "
-        "safety height.</description>" + _styles() + body + "</Document></kml>\n",
+        "<description>"
+        + html.escape(
+            "Heights are GPS heights above sea level. Observed by other pilots: never a safety "
+            "height. An empty area means no recorded event, not a safe area. "
+            + " | ".join(maps.notes)
+        )
+        + "</description>"
+        + _styles()
+        + body
+        + "</Document></kml>\n",
         encoding="utf-8",
     )
 
