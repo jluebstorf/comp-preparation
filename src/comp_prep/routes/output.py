@@ -18,6 +18,7 @@ from comp_prep.geo.safety import SafeLandable
 from comp_prep.routes.flight import AIRFIELD_LANDING, ENGINE_SAVE, LOW_SAVE, OUTLANDING, Event
 from comp_prep.routes.grid import Grid
 from comp_prep.routes.maps import Cluster, ThermalSquare, TrafficSquare, danger_group
+from comp_prep.routes.network import Area
 from comp_prep.routes.routeview import Observed, RouteView
 
 # KML colours are aabbggrr.
@@ -31,7 +32,7 @@ THERMAL_BINS = [(2.5, "ff800080", "2.5 m/s or more"), (2.0, "ffd30094", "2.0-2.5
 QUIET_COLOUR = "40ffffff"  # faint white: routes flown by fewer pilots
 ROUTE_COLOUR = "ffffff00"  # cyan
 TRAP_COLOUR = "ff0045ff"  # orange-red
-LABEL_AT = 0.25  # route labels sit a quarter of the way along, so labels of one area spread out
+ROUTE_WIDTH = 2  # thin lines: in shared corridors the labels, not the lines, carry the numbers
 PNR_ICON = "http://maps.google.com/mapfiles/kml/shapes/forbidden.png"
 FIELD_ICON = "http://maps.google.com/mapfiles/kml/shapes/flag.png"
 FIELD_COLOURS = {
@@ -130,8 +131,8 @@ def _styles() -> str:
                        f"<LabelStyle><scale>{0.9 if size == 'big' else 0}</scale></LabelStyle>"
                        "</Style>")  # fmt: skip
     for key, colour in (("route", ROUTE_COLOUR), ("route_trap", TRAP_COLOUR)):
-        out.append(f'<Style id="{key}"><LineStyle><color>{colour}</color><width>4</width>'
-                   "</LineStyle></Style>")  # fmt: skip
+        out.append(f'<Style id="{key}"><LineStyle><color>{colour}</color>'
+                   f"<width>{ROUTE_WIDTH}</width></LineStyle></Style>")  # fmt: skip
         out.append(f'<Style id="{key}_label"><IconStyle><color>{colour}</color><scale>0.6</scale>'
                    f"<Icon><href>{DOT_ICON}</href></Icon></IconStyle>"
                    "<LabelStyle><scale>0.8</scale></LabelStyle></Style>")  # fmt: skip
@@ -352,9 +353,48 @@ def route_lines(v: RouteView, assumptions: str) -> list[str]:
     return lines
 
 
+def area_label(area: Area, outgoing: Sequence[RouteView]) -> str:
+    """One label per climb area (PO, 2026-11-30, B-044): the area and every route that starts
+    there with its own commit height, busiest first, e.g. ``T5 → T4 3010 m · T9 3000 m``. An area
+    where routes only end shows its name, so the ends of the lines can be found."""
+    if not outgoing:
+        return area.name
+    parts = []
+    for v in sorted(outgoing, key=lambda v: (-v.route.flights, v.route.number)):
+        h = v.heights.commit_m_msl
+        height = "no field" if h is None else f"{h:.0f} m"
+        parts.append(f"{v.route.end.name} {height}{' TRAP' if v.trap else ''}")
+    return f"{area.name} → " + " · ".join(parts)
+
+
+def _area_labels(views: Sequence[RouteView], visible: bool, assumptions: str) -> list[str]:
+    starts: dict[int, list[RouteView]] = {}
+    areas: dict[int, Area] = {}
+    for v in views:
+        starts.setdefault(v.route.start.number, []).append(v)
+        areas[v.route.start.number] = v.route.start
+        areas.setdefault(v.route.end.number, v.route.end)
+    items = []
+    for number in sorted(areas):
+        area, outgoing = areas[number], starts.get(number, [])
+        if outgoing:
+            texts = [
+                " ".join(route_lines(v, assumptions))
+                for v in sorted(outgoing, key=lambda v: (-v.route.flights, v.route.number))
+            ]
+        else:
+            ends = sorted(v.route.name for v in views if v.route.end.number == number)
+            texts = [f"Climb area {area.name}: end of {', '.join(ends)}."]
+        style = "route_trap_label" if any(v.trap for v in outgoing) else "route_label"
+        items.append(_point(area.lat_deg, area.lon_deg, area_label(area, outgoing),
+                            " | ".join(texts), style, visible=visible))  # fmt: skip
+    return items
+
+
 def _route_folders(maps: Maps) -> str:
     """Busy routes (``route_map_min``+ flights) on by default; the rest, and the points of no
-    return, in layers that are off until switched on (PO, 2026-11-30: the map was unreadable)."""
+    return, in layers that are off until switched on (PO, 2026-11-30: the map was unreadable).
+    The commit heights are written once per climb area, not once per line (B-044)."""
     if not maps.routes:
         return ""
     main: list[str] = []
@@ -367,18 +407,13 @@ def _route_folders(maps: Maps) -> str:
         style = "route_trap" if v.trap else "route"
         desc = html.escape(" ".join(route_lines(v, maps.assumptions)))
         coords = " ".join(f"{lon:.6f},{lat:.6f},0" for lat, lon in r.path)
-        height = "no field" if h.commit_m_msl is None else f"{h.commit_m_msl:.0f} m"
-        label = f"{r.name} {r.start.name}→{r.end.name} {height}{' TRAP' if v.trap else ''}"
-        at = r.path[min(len(r.path) - 1, round(LABEL_AT * (len(r.path) - 1)))]
         items = [
             f"<Placemark><name>{r.name}</name><visibility>{int(busy)}</visibility>"
             f"<description>{desc}</description><styleUrl>#{style}</styleUrl><LineString>"
             "<tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode>"
             f"<coordinates>{coords}</coordinates></LineString></Placemark>",
-            _point(*at, label, " ".join(route_lines(v, maps.assumptions)), f"{style}_label",
-                   visible=busy),
-        ]  # fmt: skip
-        items.append(_arrow(r.path, ROUTE_COLOUR if not v.trap else TRAP_COLOUR, busy))
+            _arrow(r.path, ROUTE_COLOUR if not v.trap else TRAP_COLOUR, busy),
+        ]
         (main if busy else more).extend(items)
         if h.pnr_point is not None and not h.pnr_whole_way:
             text = " ".join(route_lines(v, maps.assumptions))
@@ -392,19 +427,23 @@ def _route_folders(maps: Maps) -> str:
             entry = fields.setdefault((f.source, f.name, f.code), (f, []))
             if role not in entry[1]:
                 entry[1].append(role)
+    busy_views = [v for v in maps.routes if v.route.flights >= maps.route_map_min]
+    quiet_views = [v for v in maps.routes if v.route.flights < maps.route_map_min]
+    main += _area_labels(busy_views, True, maps.assumptions)
+    more += _area_labels(quiet_views, False, maps.assumptions)
     field_items = []
     for f, names in fields.values():
         colour = f.colour if f.colour in FIELD_COLOURS else "checked"
         field_items.append(_point(f.lat_deg, f.lon_deg, f.name,
                                   f"{field_text(f)}. Used as: {'; '.join(names)}.",
                                   f"field_{colour}"))  # fmt: skip
-    n_main = sum(v.route.flights >= maps.route_map_min for v in maps.routes)
     traps = sum(v.trap for v in maps.routes)
     return (
-        _folder(f"Routes: {n_main} flown by {maps.route_map_min}+ pilots (label = route and "
-                f"commit height at its start; orange = trap warning, {traps} in all)", main)
-        + _folder(f"Routes: {len(maps.routes) - n_main} more (5-{maps.route_map_min - 1} "
-                  "pilots)", more, visible=False)
+        _folder(f"Routes: {len(busy_views)} flown by {maps.route_map_min}+ pilots (label at each "
+                "climb area = commit height at the start for each route from there; orange = "
+                f"trap warning, {traps} in all)", main)
+        + _folder(f"Routes: {len(quiet_views)} more (5-{maps.route_map_min - 1} pilots)", more,
+                  visible=False)
         + _folder("Routes: points of no return", pnrs, visible=False)
         + _folder(f"Usable fields of the routes: {len(field_items)}", field_items)
     )  # fmt: skip

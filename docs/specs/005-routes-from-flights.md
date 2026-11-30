@@ -211,3 +211,17 @@ Explored on the PO's Mac with `comp-prep flights`, `comp-prep cards` and throw-a
   10+ pilots shown at first, the rest and the points of no return in layers that start off;
   labels a quarter of the way along each route; a test now checks that every map symbol is
   defined (the route, field and point-of-no-return symbols were missing from the file).
+
+## Labels per climb area (B-044, PO 2026-11-30)
+- Measured on the real 104 routes: no two routes run within 2 km of each other along their whole
+  length in the same direction (closest twins: R26/R29 from T5, at most 3.2 km apart). The
+  clutter in the L'Aquila-Fucino corridor comes from short and long routes sharing one corridor,
+  each with its own start and so its own commit height. Merging them would show a height that
+  belongs to another start.
+- PO decision (option B): no routes are merged and no height changes. Each climb area has **one
+  label** at its centre listing every route that starts there with that route's own commit
+  height, busiest first (`T5 → T2 2720 m · T4 3010 m · T9 3000 m`; `no field` / `TRAP` as
+  before). An area where routes only end is labelled with its name. Lines are thinner (2 px);
+  the arrow at each line's end still shows the direction. Busy and quieter routes keep their own
+  layers, each with its own area labels. Clicking a line or a label shows the full route text.
+- Merging true twins stays possible later if the map is still too busy.
