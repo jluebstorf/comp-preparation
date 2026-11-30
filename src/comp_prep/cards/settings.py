@@ -64,6 +64,10 @@ def read_settings(path: Path) -> Settings:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise SettingsError(f"{path} does not exist") from None
+    except UnicodeDecodeError:
+        raise SettingsError(f"{path} is not saved as UTF-8 text") from None
+    except OSError as error:
+        raise SettingsError(f"{path} cannot be read ({error})") from None
     except tomllib.TOMLDecodeError as error:
         raise SettingsError(f"{path} cannot be read ({error})") from None
     polar, wind = _table(data, "polar"), _table(data, "wind")
@@ -88,9 +92,9 @@ def read_settings(path: Path) -> Settings:
         wind_percentile=_num(wind, "percentile", 50, 100),
         wind_minimum_kmh=_num(wind, "minimum_kmh", 0, 80),
         arrival_above_field_m=_num(margins, "arrival_above_field_m", 100, 1000),
-        gps_margin_m=_num(margins, "gps_margin_m", 0, 200),
+        gps_margin_m=_num(margins, "gps_margin_m", 30, 200),  # ADR-0011: at least 30 m
         terrain_clearance_m=_num(margins, "terrain_clearance_m", 50, 1000),
-        airspace_warning_m=_num(margins, "airspace_warning_m", 0, 1000),
+        airspace_warning_m=_num(margins, "airspace_warning_m", 300, 1000),  # ADR-0011
         point_spacing_m=_num(comp, "point_spacing_m", 50, 5000),
         path_sample_m=_num(comp, "path_sample_m", 5, 30),  # finer than the 30 m grid
         highest_start_m=_num(comp, "highest_start_m", 1000, 9000),

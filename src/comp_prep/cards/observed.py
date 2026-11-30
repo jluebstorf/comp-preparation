@@ -53,6 +53,7 @@ DATUM_UNKNOWN = "unknown GPS datum"
 NO_GPS_AT_ENTRY = "no GPS height at entry"
 LOG_MISSING = "log file missing"
 UNREADABLE_LOG = "unreadable log"
+COULD_NOT_ANALYSE = "could not be analysed"
 
 
 @dataclass(frozen=True)
@@ -121,10 +122,12 @@ def observed_crossings(
             continue
         try:
             outcomes = _flight_outcomes(row, track, sections, climbs.get(row.flight_id, []))
-        except (ValueError, ArithmeticError, IndexError):
-            # Boundary, as in flights.processing: one odd log must not stop the cards; it is
-            # counted, never silently dropped.
-            outcomes = [(s.name, UNREADABLE_LOG) for s in sections]
+        except (ValueError, ArithmeticError, IndexError) as error:
+            # Boundary, as in flights.processing: one odd log must not stop the cards. The error
+            # type is kept so a bug in this code shows as "could not be analysed", not as a
+            # pilot's bad log; `comp-prep cards` reports the count and exits with 1.
+            reason = f"{COULD_NOT_ANALYSE} ({type(error).__name__})"
+            outcomes = [(s.name, reason) for s in sections]
         for name, outcome in outcomes:
             if isinstance(outcome, Crossing):
                 found[name].append(outcome)

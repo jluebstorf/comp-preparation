@@ -292,3 +292,19 @@ def test_no_flights_database_gives_zero_flights_with_a_marker(tmp_path: Path) ->
     assert observed.n_flights == 0 and observed.crossings == []
     assert observed.fast_entry_m_msl is None and observed.band_top_m_msl is None
     assert observed.excluded == {NO_FLIGHT_DATA: 0}
+
+
+def test_a_bug_while_analysing_a_log_is_counted_with_its_error_type(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import comp_prep.cards.observed as observed_module
+
+    def broken(*_: object) -> list[object]:
+        raise IndexError("bug")
+
+    monkeypatch.setattr(observed_module, "_flight_outcomes", broken)
+
+    result = _run(tmp_path, [Flight("a", _through())])
+
+    assert result.n_flights == 0
+    assert result.excluded == {"could not be analysed (IndexError)": 1}

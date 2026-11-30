@@ -28,9 +28,25 @@ def _km(m: float) -> str:
 
 
 def make_card(
-    result: SectionResult, observed: Observed, zones: list[Zone], settings: Settings
+    result: SectionResult,
+    observed: Observed,
+    zones: list[Zone],
+    settings: Settings,
+    *,
+    wind_from_data: bool = True,
 ) -> Card:
     warnings: list[str] = []
+    if not wind_from_data:
+        warnings.append(
+            f"Headwind is only the {settings.wind_minimum_kmh:.0f} km/h minimum: no wind data from "
+            "past days yet. Run comp-prep flights, then make the cards again."
+        )
+    if result.terrain_unknown:
+        warnings.append(
+            "Terrain data is missing for part of this area: some fields were not considered, so "
+            "this height may be higher than needed and 'no safe glide' may be wrong. Run "
+            "comp-prep geo with internet access, then make the cards again."
+        )
     min_safe = result.min_safe_m_msl
     if result.no_safe_glide:
         alongs = [p.along_m for p in result.no_safe_glide]
@@ -57,10 +73,13 @@ def make_card(
     with_emergency = result.min_safe_with_emergency_m_msl
     if with_emergency is not None and (min_safe is None or with_emergency < min_safe):
         warnings.append(
-            f"Counting emergency-only (Kat C) fields, {with_emergency:.0f} m would do. Use only "
-            "in an emergency."
+            f"Lowest height counting emergency-only (Kat C) fields: {with_emergency:.0f} m. These "
+            "fields are for emergencies only, never a plan."
         )
-    if observed.n_flights == 0:
+    data_missing = [k for k in observed.excluded if k.startswith(("no flight data", "flight data"))]
+    if data_missing:
+        warnings.append(f"No fast height or top of band: {data_missing[0]}.")
+    elif observed.n_flights == 0:
         warnings.append("No 15 m flights through this crossing: no fast height or top of band.")
     elif observed.weak:
         warnings.append(

@@ -311,9 +311,13 @@ def test_missing_assumptions_file_is_a_clear_error(tmp_path: Path) -> None:
 
 
 def _wind_db(path: Path, winds: list[tuple[float, bool]]) -> Path:
+    """One row per day (each wind on its own day)."""
     with duckdb.connect(str(path)) as con:
-        con.execute("CREATE TABLE day_wind (wind_kmh DOUBLE, weak BOOLEAN)")
-        con.executemany("INSERT INTO day_wind VALUES (?, ?)", winds)
+        con.execute("CREATE TABLE day_wind (day DATE, wind_kmh DOUBLE, weak BOOLEAN)")
+        con.executemany(
+            "INSERT INTO day_wind VALUES (DATE '2026-08-01' + ?::INTEGER, ?, ?)",
+            [(i, w, weak) for i, (w, weak) in enumerate(winds)],
+        )
     return path
 
 
@@ -322,7 +326,7 @@ def test_headwind_is_the_75th_percentile_of_reliable_day_winds(tmp_path: Path) -
                                           (90, True)])  # fmt: skip
     wind = headwind(db, _settings())
     assert wind.kmh == pytest.approx(32.5)  # numpy percentile of 10, 20, 30, 40 at 75 %
-    assert "4 day-wind values" in wind.note
+    assert "4 days' strongest wind" in wind.note
 
 
 def test_headwind_is_never_below_the_minimum(tmp_path: Path) -> None:
@@ -350,3 +354,101 @@ def test_airspace_limit_within_300_m_of_the_band_is_a_warning() -> None:
     assert limits_near_band([(42.5, 12.5)], [zone], 1800, 2650, 300) == zone.limits
     assert limits_near_band([(42.5, 12.5)], [zone], 1800, 2500, 300) == []
     assert limits_near_band([(41.5, 12.5)], [zone], 1800, 2650, 300) == []  # not over the line
+
+
+# --- Review round 1 -------------------------------------------------------------------------
+
+
+def _band_wind_db(path: Path, rows: list[tuple[str, int, float, bool]]) -> Path:
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE day_wind (day DATE, band_low_m INTEGER, wind_kmh DOUBLE, "
+                    "weak BOOLEAN)")  # fmt: skip
+        con.executemany("INSERT INTO day_wind VALUES (?, ?, ?, ?)", rows)
+    return path
+
+
+def test_weak_low_band_winds_do_not_lower_the_headwind(tmp_path: Path) -> None:
+    # Four days; the strong wind is in the 2000 m band, the 500 m band is calm. Each day counts
+    # once with its strongest wind: 20, 30, 40, 50 -> 75th percentile 42.5 km/h. Pooling all
+    # rows (with the calm 5 km/h rows) would give 33.75 km/h.
+    rows = []
+    for i, strong in enumerate((20.0, 30.0, 40.0, 50.0)):
+        day = f"2026-08-0{i + 1}"
+        rows += [(day, 500, 5.0, False), (day, 2000, strong, False)]
+    wind = headwind(_band_wind_db(tmp_path / "f.duckdb", rows), _settings())
+    assert wind.kmh == pytest.approx(42.5)
+    assert wind.from_data and "4 days' strongest wind" in wind.note
+
+
+def test_minimum_headwind_without_data_is_flagged(tmp_path: Path) -> None:
+    assert headwind(tmp_path / "none.duckdb", _settings()).from_data is False
+    db = _band_wind_db(tmp_path / "f.duckdb", [("2026-08-01", 500, 30.0, True)])
+    assert headwind(db, _settings()).from_data is False  # only weak values
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ("gps_margin_m = 30", "gps_margin_m = 20"),
+        ("airspace_warning_m = 300", "airspace_warning_m = 200"),
+    ],
+)
+def test_adr_0011_margins_cannot_be_lowered(tmp_path: Path, change: str, message: str) -> None:
+    text = (ROOT / "sections" / "assumptions.toml").read_text(encoding="utf-8")
+    assert change in text
+    path = tmp_path / "a.toml"
+    path.write_text(text.replace(change, message), encoding="utf-8")
+    with pytest.raises(SettingsError, match="outside"):
+        read_settings(path)
+
+
+def test_crossings_file_not_in_utf8_is_a_clear_error(tmp_path: Path) -> None:
+    path = tmp_path / "s.csv"
+    path.write_bytes("name,start_lat,start_lon,end_lat,end_lon,corridor_km,notes\n"
+                     "Citt\xe0,42.4,12.5,42.5,12.6,3,\n".encode("cp1252"))  # fmt: skip
+    with pytest.raises(SectionsError, match="CSV UTF-8"):
+        read_sections(path)
+
+
+def test_ridge_pushing_the_need_above_the_highest_start_is_no_safe_glide(tmp_path: Path) -> None:
+    # Arrival alone needs 400 + 300 + ~22 km / 20 + 30 = ~1842 m (< 3000 m), but a 3000 m ridge
+    # halfway needs more than 3000 + 150: above the highest start of 3000 m -> no safe glide.
+    heights = np.full((SIZE, SIZE), 400.0, dtype=np.float32)
+    heights[18, :] = 3000.0
+    terrain = _terrain(tmp_path, heights)
+    field = _field("F", 42.60, 12.5)
+    settings = _settings(highest_start_m=3000.0)
+    assert best_reach(42.40, 12.5, [field], ratio=20.0, terrain=terrain, settings=settings) is None
+
+
+def test_unknown_terrain_on_a_path_is_marked_on_the_result(tmp_path: Path) -> None:
+    terrain = _terrain(tmp_path)
+    near_unknown = _field("EAST", 42.42, 13.05)  # tile N42 E013 is not loaded
+    result = section_result(_section(), [near_unknown], ratio=20.0, headwind_kmh=15.0,
+                            terrain=terrain, settings=_settings())  # fmt: skip
+    assert result.terrain_unknown and result.min_safe_m_msl is None
+
+
+def test_flight_level_and_feet_limits_are_converted_to_metres(tmp_path: Path) -> None:
+    from comp_prep.cards.airspace import read_zones
+
+    db = tmp_path / "geo.duckdb"
+    with duckdb.connect(str(db)) as con:
+        con.execute(
+            "CREATE TABLE airspace_zones (line INTEGER, name VARCHAR, floor_raw VARCHAR, "
+            "floor_value DOUBLE, floor_unit VARCHAR, floor_reference VARCHAR, ceiling_raw VARCHAR,"
+            " ceiling_value DOUBLE, ceiling_unit VARCHAR, ceiling_reference VARCHAR, "
+            "outline_lat_deg DOUBLE[], outline_lon_deg DOUBLE[])"
+        )
+        con.execute(
+            "INSERT INTO airspace_zones VALUES (1, 'TMA', '6000ft AMSL', 6000, 'ft', 'AMSL', "
+            "'FL95', 95, 'FL', 'FL', [42.0, 42.0, 43.0, 43.0], [12.0, 13.0, 13.0, 12.0])"
+        )
+        con.execute(
+            "INSERT INTO airspace_zones VALUES (2, 'LOW', 'SFC', NULL, '', 'SFC', '1000ft AGL', "
+            "1000, 'ft', 'AGL', [42.0, 42.0, 43.0], [12.0, 13.0, 13.0])"
+        )
+    tma, low = read_zones(db)
+    converted = [(lim.which, round(lim.approx_m)) for lim in tma.limits]
+    assert converted == [("floor", 1829), ("ceiling", 2896)]
+    assert low.limits == []  # ground-relative limits are not compared with sea-level heights

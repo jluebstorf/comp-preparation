@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import date
 from pathlib import Path
 
@@ -102,7 +104,7 @@ def test_airspace_limit_near_the_band_is_a_pressure_warning() -> None:
 def test_spreadsheet_formulas_in_names_are_neutralised_in_the_csv(tmp_path: Path) -> None:
     result = _result(_field("=HYPERLINK(1)"), 1200.0)
     card = make_card(result, _observed(), [], _settings())
-    write_csv([card], tmp_path / "c.csv")
+    write_csv([card], _settings(), tmp_path / "c.csv")
     assert ",'=HYPERLINK(1)," in (tmp_path / "c.csv").read_text("utf-8-sig")
 
 
@@ -147,16 +149,20 @@ def test_command_writes_printable_cards_and_csv(
 ) -> None:
     code = _run_cards(project, "Near home,42.40,12.80,42.45,12.80,3,draft\n")
 
-    assert code == 0
+    assert code == 1  # no flight data here: headwind is only the minimum, so incomplete
     out = capsys.readouterr().out
     assert "Near home: minimum safe" in out and "headwind: no wind data yet" in out
+    assert "WARNING: headwind is only the minimum" in out
     page = (project / "data/cards/cards.html").read_text("utf-8")
     assert "GPS height above sea level, as on your LX9070" in page
     assert "150 m above the terrain" in page and "Copernicus" in page
-    rows = (project / "data/cards/cards.csv").read_text("utf-8-sig").splitlines()
-    near = rows[1].split(",")
+    text = (project / "data/cards/cards.csv").read_text("utf-8-sig")
+    near = list(csv.reader(io.StringIO(text)))[1]
     assert near[0] == "Near home" and near[8] == "HOME" and near[4] == "no data"
     assert int(near[2]) % 10 == 0 and int(near[2]) > 400 + 300 + 30
+    assert "arrival 300 m; terrain +150 m; GPS +30 m" in near[11]
+    assert "Headwind is only the 15 km/h minimum" in near[12]
+    assert page.count('class="assumptions"') == 1  # on the card itself
 
 
 def test_rerun_gives_the_same_cards(project: Path) -> None:
@@ -203,3 +209,58 @@ def test_cards_command_refuses_to_write_outside_data(
 ) -> None:
     assert main(["cards", "--out", str(tmp_path / "elsewhere")]) == 2
     assert "Refusing to write outside" in capsys.readouterr().out
+
+
+# --- Review round 1 -------------------------------------------------------------------------
+
+
+def test_kat_c_lowest_height_is_shown_as_emergency_only() -> None:
+    green = _field("GREEN")
+    red = _field("RED", emergency_only=True, colour="red")
+    points = [PointResult(42.40, 12.5, 0.0, Reach(green, 1500.0, "arrival"),
+                          Reach(red, 1100.0, "arrival"))]  # fmt: skip
+    result = SectionResult(_section(), points, 29.6, 15.0)
+    card = make_card(result, _observed(), [], _settings())
+    assert any("Lowest height counting emergency-only (Kat C) fields: 1100 m" in w
+               and "never a plan" in w for w in card.warnings)  # fmt: skip
+
+
+def test_airspace_limit_near_the_top_of_the_band_but_far_from_the_minimum_warns() -> None:
+    square = [(42.0, 12.0), (42.0, 13.0), (43.0, 13.0), (43.0, 12.0)]
+    zone = Zone("TMA", square, [Limit("TMA", "floor", "FL95", 2896.0)])
+    observed = Observed([], 6, 4, 2300.0, 2700.0, False, {})
+    card = make_card(_result(_field("F"), 1500.0), observed, [zone], _settings())
+    assert any("TMA floor FL95" in w for w in card.warnings)
+
+
+def test_weak_observed_values_are_greyed_on_the_page(tmp_path: Path) -> None:
+    from comp_prep.cards.report import write_html
+
+    observed = Observed([], 2, 2, 2100.0, 2500.0, True, {})
+    card = make_card(_result(_field("F"), 1500.0), observed, [], _settings())
+    write_html([card], _settings(), "test wind", tmp_path / "c.html")
+    page = (tmp_path / "c.html").read_text("utf-8")
+    assert '<span class="weak">2100 m (weak)</span>' in page
+    assert '<span class="weak">2500 m (weak)</span>' in page
+
+
+def test_missing_terrain_is_a_warning_on_the_card() -> None:
+    reach = Reach(_field("F"), 1500.0, "arrival")
+    points = [PointResult(42.40, 12.5, 0.0, reach, reach, terrain_unknown=True)]
+    card = make_card(SectionResult(_section(), points, 29.6, 15.0), _observed(), [], _settings())
+    assert any(w.startswith("Terrain data is missing") for w in card.warnings)
+
+
+def test_cards_command_refuses_to_write_into_the_committed_inbox(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    assert main(["cards", "--out", "data/inbox/x/pages"]) == 2
+    assert "data/inbox/" in capsys.readouterr().out
+
+
+def test_unreadable_geo_database_is_a_clear_error(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (project / "data" / "geo" / "geo.duckdb").write_bytes(b"not a database")
+    assert _run_cards(project, "Near home,42.40,12.80,42.45,12.80,3,\n") == 2
+    assert "cannot be read" in capsys.readouterr().out

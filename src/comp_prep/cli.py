@@ -223,15 +223,17 @@ def run_geo_command(args: argparse.Namespace) -> int:
     )
 
 
-if __name__ == "__main__":  # pragma: no cover
-    raise SystemExit(main())
-
-
 def run_cards_command(args: argparse.Namespace) -> int:
     from comp_prep.cards.run import run_cards
 
-    if not args.out.resolve().is_relative_to(DATA_DIR.resolve()):
-        print(f"Refusing to write outside {DATA_DIR}/: the cards use flight data and stay local.")
+    out = args.out.resolve()
+    if not out.is_relative_to(DATA_DIR.resolve()) or out.is_relative_to(
+        (DATA_DIR / "inbox").resolve()
+    ):
+        print(
+            f"Refusing to write outside {DATA_DIR}/ or into {DATA_DIR}/inbox/ (saved pages there "
+            "are committed): the cards use flight data and stay local. Use e.g. data/cards."
+        )
         return 2
     return run_cards(
         sections_path=args.sections,
@@ -243,3 +245,7 @@ def run_cards_command(args: argparse.Namespace) -> int:
         terrain_dir=DATA_DIR / "terrain",
         out=args.out,
     )
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

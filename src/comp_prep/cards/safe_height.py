@@ -43,6 +43,7 @@ class PointResult:
     along_m: float
     best: Reach | None  # without emergency-only (Kat C) fields; None = no safe glide
     best_with_emergency: Reach | None
+    terrain_unknown: bool = False  # a field was skipped because terrain on its path is unknown
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,10 @@ class SectionResult:
     points: list[PointResult]
     glide_ratio: float
     headwind_kmh: float
+
+    @property
+    def terrain_unknown(self) -> bool:
+        return any(p.terrain_unknown for p in self.points)
 
     @property
     def no_safe_glide(self) -> list[PointResult]:
@@ -141,6 +146,19 @@ def best_reach(
     settings: Settings,
 ) -> Reach | None:
     """The field needing the least height from (lat, lon); None if none is within reach."""
+    return _search(lat, lon, fields, ratio=ratio, terrain=terrain, settings=settings)[0]
+
+
+def _search(
+    lat: float,
+    lon: float,
+    fields: Sequence[SafeLandable],
+    *,
+    ratio: float,
+    terrain: Terrain,
+    settings: Settings,
+) -> tuple[Reach | None, bool]:
+    """(best reach, whether a field was skipped because terrain on its path is unknown)."""
     bounds = sorted(
         (
             f.field_elevation_m
@@ -152,6 +170,7 @@ def best_reach(
         for i, f in enumerate(fields)
     )
     best: Reach | None = None
+    unknown = False
     for lower_bound, i in bounds:  # the arrival term alone is a lower bound: stop early
         if lower_bound > settings.highest_start_m:
             break
@@ -161,11 +180,12 @@ def best_reach(
             lat, lon, fields[i], ratio=ratio, terrain=terrain, settings=settings
         )
         if found is None:
+            unknown = True
             continue
         height, limited_by = found
         if height <= settings.highest_start_m and (best is None or height < best.height_m_msl):
             best = Reach(fields[i], height, limited_by)
-    return best
+    return best, unknown
 
 
 def section_result(
@@ -180,7 +200,12 @@ def section_result(
     planned = [f for f in fields if not f.emergency_only]
     points = []
     for lat, lon, along in points_along(section, settings.point_spacing_m):
-        best = best_reach(lat, lon, planned, ratio=ratio, terrain=terrain, settings=settings)
-        best_all = best_reach(lat, lon, fields, ratio=ratio, terrain=terrain, settings=settings)
-        points.append(PointResult(lat, lon, along, best, best_all))
+        best, unknown = _search(lat, lon, planned, ratio=ratio, terrain=terrain, settings=settings)
+        if len(planned) == len(fields):
+            best_all, unknown_all = best, unknown  # no emergency-only field: same answer
+        else:
+            best_all, unknown_all = _search(
+                lat, lon, fields, ratio=ratio, terrain=terrain, settings=settings
+            )
+        points.append(PointResult(lat, lon, along, best, best_all, unknown or unknown_all))
     return SectionResult(section, points, ratio, headwind_kmh)

@@ -38,7 +38,15 @@ class Section:
 def read_sections(path: Path) -> list[Section]:
     if not path.exists():
         raise SectionsError(f"{path} does not exist")
-    return parse_sections(path.read_bytes().decode("utf-8-sig"))
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise SectionsError(
+            f"{path} is not saved as UTF-8; in Excel choose 'CSV UTF-8' when saving"
+        ) from None
+    except OSError as error:
+        raise SectionsError(f"{path} cannot be read ({error})") from None
+    return parse_sections(text)
 
 
 def parse_sections(text: str) -> list[Section]:
