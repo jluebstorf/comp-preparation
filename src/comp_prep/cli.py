@@ -10,6 +10,7 @@ from comp_prep import __version__
 
 DATA_DIR = Path("data")
 CHECKED_LIST = Path("landables") / "checked.csv"
+SECTIONS_DIR = Path("sections")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -75,6 +76,19 @@ def build_parser() -> argparse.ArgumentParser:
     geo.add_argument(
         "--offline", action="store_true", help="never download; use only terrain tiles on disk"
     )
+    cards = commands.add_parser(
+        "cards", help="safety-height cards for the key crossings (sections/sections.csv)"
+    )
+    cards.add_argument("inbox", nargs="?", type=Path, default=DATA_DIR / "inbox")
+    cards.add_argument("--out", type=Path, default=DATA_DIR / "cards")
+    cards.add_argument("--sections", type=Path, default=SECTIONS_DIR / "sections.csv")
+    cards.add_argument("--assumptions", type=Path, default=SECTIONS_DIR / "assumptions.toml")
+    cards.add_argument(
+        "--checked",
+        type=Path,
+        default=CHECKED_LIST,
+        help=f"your list of checked landable fields (default: {CHECKED_LIST})",
+    )
     return parser
 
 
@@ -86,7 +100,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_flights(args.inbox, args.out, args.compare or [])
     if args.command == "geo":
         return run_geo_command(args)
-    print("comp-prep is set up. Commands: catalogue, flights, geo (see comp-prep --help).")
+    if args.command == "cards":
+        return run_cards_command(args)
+    print("comp-prep is set up. Commands: catalogue, flights, geo, cards (see comp-prep --help).")
     return 0
 
 
@@ -209,3 +225,21 @@ def run_geo_command(args: argparse.Namespace) -> int:
 
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(main())
+
+
+def run_cards_command(args: argparse.Namespace) -> int:
+    from comp_prep.cards.run import run_cards
+
+    if not args.out.resolve().is_relative_to(DATA_DIR.resolve()):
+        print(f"Refusing to write outside {DATA_DIR}/: the cards use flight data and stay local.")
+        return 2
+    return run_cards(
+        sections_path=args.sections,
+        settings_path=args.assumptions,
+        geo_db=DATA_DIR / "geo" / "geo.duckdb",
+        checked_path=args.checked,
+        flights_db=DATA_DIR / "flights" / "flights.duckdb",
+        inbox=args.inbox,
+        terrain_dir=DATA_DIR / "terrain",
+        out=args.out,
+    )

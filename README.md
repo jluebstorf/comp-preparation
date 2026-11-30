@@ -214,6 +214,22 @@ with the terrain within 50 m. Ratings before 2015 are used with a warning. The s
 Terrain: Copernicus DEM GLO-30, © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH
 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved.
 
+### Safety-height cards (spec 004)
+Run `uv run comp-prep geo` first (terrain and usable fields), and `uv run comp-prep flights` for
+the observed heights; then `uv run comp-prep cards`. It writes `data/cards/cards.html` (print it
+for the kneeboard, A5) and `data/cards/cards.csv`. All heights are **GPS height above sea level,
+as on your LX9070** (ADR-0011).
+
+- The crossings are in `sections/sections.csv` (open in Numbers): name, start and end point,
+  corridor width. The first six were drawn by the agent; correct them.
+- The assumptions are in `sections/assumptions.toml`: LS3 polar (XCSoar polar list) with sink
+  20 % worse, headwind (75th percentile of past days, at least 15 km/h), 300 m above the field,
+  150 m above the terrain all the way, 30 m GPS margin. Change a value and run again.
+- **Minimum safe** is calculated (terrain + polar + wind + margins + usable fields), never taken
+  from other pilots' flights. "NO SAFE GLIDE" means no usable field is reachable from part of the
+  crossing. **Typical fast** and **top of band** come from the fastest third of the 15 m flights,
+  with the number of flights behind them.
+
 ### Test
 `scripts/verify` runs everything: format, lint, type check, tests (coverage ≥ 85%) and the
 dependency audit.
