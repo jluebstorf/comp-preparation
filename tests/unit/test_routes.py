@@ -79,6 +79,7 @@ def test_settings_file_in_the_repository_has_the_po_thresholds() -> None:
     s = _settings()
     assert s.square_km == 1.0 and s.min_flights_shown == 3 and s.min_climb_gain_m == 200
     assert s.traffic_map_min_flights == 30 and s.thermal_map_min_flights == 5
+    assert s.traffic_map_quiet_min_flights == 10
     assert s.airfield_radius_m == 2500 and s.low_save_below_m == 300
     assert s.valley_floor_radius_m == 2000 and s.engine_min_s == 60
     assert s.engine_min_gain_m == 50 and s.cluster_m == 3000 and s.fast_divisor == 3
@@ -290,11 +291,15 @@ def test_map_draws_only_busy_traffic_squares_and_thermal_dots_hidden_by_strength
     maps = Maps(traffic=[busy, quiet], thermals=[strong, few], thermals_before_start=[],
                 clusters=[], single_events=[])  # fmt: skip
 
-    write_kml(maps, grid, tmp_path / "m.kml", traffic_min=30, thermal_min=5)
+    write_kml(maps, grid, tmp_path / "m.kml", traffic_min=30, thermal_min=5, quiet_min=10)
     write_csvs(maps, grid, tmp_path)
 
     kml = (tmp_path / "m.kml").read_text(encoding="utf-8")
-    assert "<name>40 flights</name>" in kml and "<name>12 flights</name>" not in kml
+    busy_part = kml[kml.index("Traffic: squares") : kml.index("Traffic, quieter: 10-29")]
+    quiet_part = kml[kml.index("Traffic, quieter: 10-29") : kml.index("Thermals: 5 or more")]
+    assert "<name>40 flights</name>" in busy_part and "12 flights" not in busy_part
+    assert "<name>12 flights</name>" in quiet_part and "#quiet" in quiet_part
+    assert "<visibility>1</visibility>" not in quiet_part.split("</visibility>", 1)[1]
     assert ",12,1\n" in (tmp_path / "traffic.csv").read_text(encoding="utf-8")  # still listed
     strong_part = kml[kml.index("Thermals: 5 or more") : kml.index("Thermals: fewer than 5")]
     assert "2.6 m/s" in strong_part and "0.8 m/s" not in strong_part
