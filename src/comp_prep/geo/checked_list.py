@@ -78,6 +78,9 @@ class MergeResult:
 def read_checked_list(path: Path) -> list[Entry]:
     if not path.exists():
         return []
+    if path.stat().st_size == 0:
+        # A failed save must not silently reset every field to "no".
+        raise CheckedListError(f"{path} is empty; restore it from git (git checkout -- {path})")
     if path.stat().st_size > MAX_FILE_BYTES:
         raise CheckedListError(f"{path} is larger than {MAX_FILE_BYTES} bytes")
     return parse_checked_list(path.read_bytes().decode("utf-8-sig", errors="strict"))
@@ -87,17 +90,22 @@ def parse_checked_list(text: str) -> list[Entry]:
     first = text.split("\n", 1)[0]
     # Excel with German settings saves with ';' and decimal commas.
     delimiter = ";" if first.count(";") > first.count(",") else ","
-    rows = list(csv.reader(io.StringIO(text), delimiter=delimiter))
+    reader = csv.reader(io.StringIO(text), delimiter=delimiter)
+    rows: list[tuple[int, list[str]]] = []
+    start = 1
+    for row in reader:  # a notes cell typed with Alt+Enter spans several file lines
+        rows.append((start, row))
+        start = reader.line_num + 1
     if not rows:
-        return []
-    header = [h.strip().lower() for h in rows[0]]
+        raise CheckedListError("the checked list has no header line")
+    header = [h.strip().lower() for h in rows[0][1]]
     missing = [c for c in _REQUIRED if c not in header]
     if missing:
         raise CheckedListError(f"line 1: column(s) {', '.join(missing)} missing")
     col = {name: header.index(name) for name in header}
     entries: list[Entry] = []
     seen: dict[tuple[str, str], int] = {}
-    for number, row in enumerate(rows[1:], start=2):
+    for number, row in rows[1:]:
         if not row or all(not cell.strip() for cell in row):
             continue
         entry = _entry(number, row, col, decimal_comma=delimiter == ";")

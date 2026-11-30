@@ -64,3 +64,6 @@ Thumbs.db
 exports/
 .coverage
 .coverage.*
+
+# Temporary file of the checked-list writer (never committed)
+landables/*.tmp

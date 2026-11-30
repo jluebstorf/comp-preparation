@@ -60,8 +60,9 @@ cards (B-006) and the cockpit files (B-007).
    field and gliding site. A line that cannot be read is listed with its line number and reason.
 4. **AC4 – Plausibility checks**
    Each point is checked and every finding gets a reason in plain words:
-   - **impossible position**: more than 500 km from Rieti airfield (changed from 250 km after the
-     real data, see below), or a landable field where the terrain model says sea;
+   - **impossible position**: more than 250 km from Rieti airfield (see "Changes after the real
+     data": 500 km proposed, waiting for the PO), or a landable field where the terrain model says
+     sea;
    - **duplicate**: two points of the same kind within 200 m of each other or with the same name
      (both are listed; a turnpoint on top of an airfield is normal and not a finding);
    - **elevation mismatch**: stated elevation differs from the terrain height by more than 50 m
@@ -131,9 +132,11 @@ cards (B-006) and the cockpit files (B-007).
   library (`tifffile` + `imagecodecs`, not `rasterio`), and the guardrail test for AC6.
 
 ## Changes after the real data (waiting for PO confirmation)
-- **500 km instead of 250 km** for "impossible position": the organisers' area reaches 393 km from
-  Rieti (turnpoints in Basilicata; airfields GRUMENA at 351 km and LAVELLO at 288 km). With 250 km
-  those real points would be "impossible". "P AliTuscia" (945 km) is still caught.
+- **Proposed: 500 km instead of 250 km** for "impossible position" (not built; the code keeps the
+  confirmed 250 km until the PO decides): the organisers' area reaches 393 km from Rieti
+  (turnpoints in Basilicata; airfields GRUMENA at 351 km and LAVELLO at 288 km). With 250 km those
+  real points are "impossible" and so never used for safety, which is the safe side but wrong.
+  "P AliTuscia" (945 km) would still be caught with 500 km.
 - **Results of the first run (Rieti26_TP.cup)**: 31 terrain tiles (~1.3 GB), 4 open-sea tiles;
   14 airspace zones, none rejected; 2 zones give a ceiling without AMSL/AGL (AREZZO AD 4000m,
   TSA113 Foligno 2700m), kept as written and noted. Landable fields: terrain and stated elevation
@@ -143,7 +146,7 @@ cards (B-006) and the cockpit files (B-007).
   runway direction (the file has 0) and many no runway length.
 
 ## Open questions (for the PO)
-1. Confirm 500 km for "impossible position" (see above).
+1. 500 km for "impossible position" instead of the confirmed 250 km (see above)?
 2. **Duplicates**: as confirmed, both entries of a duplicate pair are never used for safety. That
    currently blocks **Rieti itself** (RIETI and the finish point 000RietiFin), Lavello and
    Vallesanta. Proposal: a pair may be used if the PO checks **exactly one** entry of it and the
@@ -154,11 +157,11 @@ All tests in `tests/unit/test_geo.py` unless named otherwise; synthetic data onl
 
 | AC | Test(s) | Status |
 |---|---|---|
-| AC1 | `test_terrain_tiles_are_downloaded_once_and_reused_offline`, `test_terrain_height_is_interpolated_between_grid_points` (oracle), `test_tile_not_in_the_copernicus_list_is_open_sea`, `test_failed_download_gives_unknown_height_never_a_guess`, `test_height_outside_the_loaded_area_is_unknown`, `test_tile_for_the_wrong_square_is_rejected_and_not_kept`, `test_tile_with_impossible_heights_is_rejected`, `test_offline_run_without_tiles_reports_them_as_missing`, `test_downloads_only_from_the_copernicus_host` | ✅ |
+| AC1 | `test_terrain_tiles_are_downloaded_once_and_reused_offline`, `test_terrain_height_is_interpolated_between_grid_points` (oracle), `test_tile_not_in_the_copernicus_list_is_open_sea`, `test_failed_download_gives_unknown_height_never_a_guess`, `test_height_outside_the_loaded_area_is_unknown`, `test_tile_for_the_wrong_square_is_rejected_and_not_kept`, `test_tile_with_impossible_heights_is_rejected`, `test_offline_run_without_tiles_reports_them_as_missing`, `test_downloads_only_from_the_copernicus_host`, `test_damaged_tile_is_reported_as_failed_and_not_kept`, `test_damaged_tile_list_makes_tiles_failed_never_sea`, `test_tile_list_that_cannot_be_downloaded_says_why`, `test_redirect_away_from_the_copernicus_host_is_refused`, `test_broken_off_download_is_a_failed_download_not_a_crash` | ✅ |
 | AC2 | `test_airspace_zones_keep_class_name_heights_and_outline`, `test_airspace_heights_are_parsed_as_written`, `test_unreadable_zone_is_listed_with_its_line_and_others_kept`, `test_airspace_zone_without_ceiling_or_centre_is_reported`, `test_file_without_any_zone_is_an_error`, `test_arc_by_angles_runs_the_chosen_way_round`; file checksum: `test_command_loads_everything_and_prints_a_summary` | ✅ |
-| AC3 | `test_waypoint_file_gives_positions_types_and_runways`, `test_feet_and_southern_western_coordinates`, `test_unreadable_waypoint_line_is_reported_with_line_number`, `test_waypoint_file_without_required_columns_is_an_error`, `test_coordinate_with_wrong_degree_digits_is_refused`, `test_related_tasks_section_is_not_read_as_waypoints` | ✅ |
-| AC4 | `test_position_far_from_rieti_is_impossible`, `test_landable_field_at_sea_is_impossible`, `test_points_close_together_or_with_the_same_name_are_duplicates`, `test_turnpoint_on_top_of_an_airfield_is_not_a_duplicate`, `test_stated_elevation_far_from_terrain_is_flagged`, `test_landable_field_without_terrain_height_is_flagged`, `test_warning_words_are_found_once_each`, `test_warning_words_and_missing_runway_data_are_findings` | ✅ |
-| AC5 | `test_new_fields_start_not_checked_and_turnpoints_are_left_out`, `test_po_entries_are_never_overwritten`, `test_checked_field_moved_by_the_organisers_must_be_checked_again`, `test_checked_field_with_changed_elevation_must_be_checked_again`, `test_small_organiser_changes_keep_the_checked_position`, `test_field_removed_by_the_organisers_is_kept_and_marked`, `test_malformed_checked_list_stops_with_the_line_number`, `test_same_field_twice_in_the_checked_list_is_an_error`, `test_checked_list_without_required_columns_is_an_error`, `test_checked_list_saved_by_excel_with_semicolons_is_read`, `test_checked_list_is_written_only_when_it_changes`, `test_malformed_checked_list_stops_before_anything_is_written` | ✅ |
-| AC6 | `test_only_checked_fields_without_blocking_findings_are_used_for_safety`, `test_safety_function_refuses_an_outdated_database`; guardrail `tests/guardrails/test_landables_only_via_safety_function.py` | ✅ |
+| AC3 | `test_waypoint_file_gives_positions_types_and_runways`, `test_feet_and_southern_western_coordinates`, `test_unreadable_waypoint_line_is_reported_with_line_number`, `test_unclosed_quote_is_reported_instead_of_swallowing_the_next_line`, `test_reported_line_numbers_are_file_lines`, `test_line_with_more_columns_than_the_header_is_refused`, `test_waypoint_file_without_required_columns_is_an_error`, `test_coordinate_with_wrong_degree_digits_is_refused`, `test_related_tasks_section_is_not_read_as_waypoints` | ✅ |
+| AC4 | `test_position_far_from_rieti_is_impossible`, `test_position_beyond_the_confirmed_250_km_is_impossible`, `test_landable_field_at_sea_is_impossible`, `test_points_close_together_or_with_the_same_name_are_duplicates`, `test_turnpoint_on_top_of_an_airfield_is_not_a_duplicate`, `test_stated_elevation_far_from_terrain_is_flagged`, `test_landable_field_without_terrain_height_is_flagged`, `test_warning_words_are_found_once_each`, `test_warning_words_and_missing_runway_data_are_findings` | ✅ |
+| AC5 | `test_new_fields_start_not_checked_and_turnpoints_are_left_out`, `test_po_entries_are_never_overwritten`, `test_checked_field_moved_by_the_organisers_must_be_checked_again`, `test_checked_field_with_changed_elevation_must_be_checked_again`, `test_small_organiser_changes_keep_the_checked_position`, `test_field_removed_by_the_organisers_is_kept_and_marked`, `test_malformed_checked_list_stops_with_the_line_number`, `test_same_field_twice_in_the_checked_list_is_an_error`, `test_checked_list_without_required_columns_is_an_error`, `test_checked_list_saved_by_excel_with_semicolons_is_read`, `test_checked_list_is_written_only_when_it_changes`, `test_malformed_checked_list_stops_before_anything_is_written`, `test_checked_list_errors_name_the_file_line_after_a_multiline_note`, `test_empty_checked_list_file_stops_the_run` | ✅ |
+| AC6 | `test_only_checked_fields_without_blocking_findings_are_used_for_safety`, `test_checked_fields_at_sea_far_away_or_without_terrain_are_never_used`, `test_field_to_be_checked_again_is_never_used`, `test_blocking_findings_are_exactly_the_agreed_three`, `test_safety_function_refuses_an_outdated_database`; guardrail `tests/guardrails/test_landables_only_via_safety_function.py` | ✅ |
 | AC7 | `test_command_loads_everything_and_prints_a_summary`, `test_suspicious_field_list_puts_landable_fields_and_worst_findings_first`, `test_failed_terrain_tile_makes_the_run_report_a_problem` | ✅ |
 | AC8 | `test_rerun_gives_the_same_result_and_works_offline`, `test_geo_command_refuses_to_write_outside_data`, `test_newest_competition_files_are_chosen_and_ambiguity_is_refused`; guardrail `test_no_flight_data_in_git.py` (database and tiles stay out of git) | ✅ |

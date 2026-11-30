@@ -110,26 +110,43 @@ def read_cup(path: Path) -> CupFile:
     return parse_cup(text)
 
 
+def _records(text: str) -> list[tuple[int, int, list[str]]]:
+    """CSV records with the file lines they start and end on (a quote can span lines)."""
+    reader = csv.reader(io.StringIO(text))
+    records = []
+    start = 1
+    for row in reader:
+        records.append((start, reader.line_num, row))
+        start = reader.line_num + 1
+    return records
+
+
 def parse_cup(text: str) -> CupFile:
-    rows = list(csv.reader(io.StringIO(text)))
-    if not rows:
+    records = _records(text)
+    if not records:
         raise CupError("the waypoint file is empty")
-    header = [h.strip().lower() for h in rows[0]]
+    header = [h.strip().lower() for h in records[0][2]]
     missing = [col for col in _REQUIRED if col not in header]
     if missing:
         raise CupError(f"the header line has no column(s) {', '.join(missing)}")
     col = {name: header.index(name) for name in header}
     waypoints: list[Waypoint] = []
     problems: list[tuple[int, str]] = []
-    for number, row in enumerate(rows[1:], start=2):
+    for number, last, row in records[1:]:
         if not row or all(not cell.strip() for cell in row):
             continue
         if row[0].strip().lower() == _TASKS_MARKER:
             break
+        if last > number:
+            # One waypoint per line: an unclosed quote has swallowed the following line(s).
+            problems.append(
+                (number, f"unclosed quote joins lines {number}-{last}; none of them was read")
+            )
+            continue
         try:
             waypoints.append(_waypoint(number, row, col))
-        except (ValueError, IndexError) as error:
-            problems.append((number, str(error) or "line has too few columns"))
+        except ValueError as error:
+            problems.append((number, str(error)))
     return CupFile(waypoints, problems)
 
 
@@ -143,6 +160,8 @@ def _cell(row: list[str], col: dict[str, int], name: str) -> str:
 def _waypoint(number: int, row: list[str], col: dict[str, int]) -> Waypoint:
     if len(row) < len(_REQUIRED):
         raise ValueError("line has too few columns")
+    if len(row) > len(col):
+        raise ValueError(f"line has {len(row)} columns, the header has {len(col)}")
     name = _cell(row, col, "name")
     if not name:
         raise ValueError("no name")
