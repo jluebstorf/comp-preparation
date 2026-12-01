@@ -49,7 +49,10 @@ def _track(points: list[tuple[float, float]], t0: float = 36000.0) -> Track:
     [
         ("Cylinder R=20.00 km", (20000.0, None)),
         ("Cylinder R=500 m", (500.0, None)),
-        ("R=20.00 km, Radial1=120.0°, Radial2=300.0°", (20000.0, (120.0, 300.0))),
+        # the real Rieti 2025 sector: turned in around 30 deg, so clockwise 300 -> 120
+        ("R=20.00 km, Radial1=120.0°, Radial2=300.0°", (20000.0, (300.0, 120.0))),
+        ("R=1.2.3 km", None),
+        ("R=0 km", None),
         ("Line 10.00 km (Radius 5.00 km)", None),
         ("something else", None),
     ],
@@ -186,3 +189,11 @@ def test_network_file_keeps_turn_spots_and_speed_without_flight_ids(tmp_path: Pa
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(ValueError, match="is damaged"):
         read_network(path)
+
+
+def test_a_flight_with_many_turns_in_one_place_does_not_hide_real_spots() -> None:
+    # one flight turned five times at A (overlapping areas); two flights turned at B
+    turns = [(*_east(10, 0.1 * i), "solo", "2026-08-01") for i in range(5)]
+    turns += [(*_east(60), "f1", "2026-08-02"), (*_east(60, 0.5), "f2", "2026-08-03")]
+    (spot,) = turn_spots(turns, 3000.0, 2)
+    assert spot.flights == 2 and distance_m(spot.lat_deg, spot.lon_deg, *_east(60, 0.25)) < 300

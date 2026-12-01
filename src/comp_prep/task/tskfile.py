@@ -43,9 +43,10 @@ def _zone(element: Element | None, name: str) -> Zone:
     kind = (element.get("type") or "").lower()
     if kind == "line":
         return Zone(LINE, _number(element, "length", name) / 2)
+    if kind == "matcylinder" and not element.get("radius"):
+        return Zone(CYLINDER, 1609.344)  # an MAT cylinder without a radius is one mile
     if kind in ("cylinder", "matcylinder"):
-        radius = _number(element, "radius", name) if element.get("radius") else 1609.344
-        return Zone(CYLINDER, radius)  # an MAT cylinder without a radius is one mile
+        return Zone(CYLINDER, _number(element, "radius", name))  # no radius: refused later
     radius = _number(element, "radius", name)
     if radius != radius:  # NaN: a shape without a radius
         raise TaskFileError(f"the observation zone of {name} ('{kind}') cannot be read")

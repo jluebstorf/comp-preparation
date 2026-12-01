@@ -71,10 +71,18 @@ def parse_zone(text: str) -> tuple[float, tuple[float, float] | None] | None:
     found = _RADIUS.search(text)
     if found is None:
         return None
-    radius = float(found.group(1)) * (1000.0 if found.group(2).lower() == "km" else 1.0)
+    try:
+        radius = float(found.group(1)) * (1000.0 if found.group(2).lower() == "km" else 1.0)
+    except ValueError:  # e.g. "R=1.2.3 km": the task is left out as unreadable
+        return None
+    if not 0 < radius <= 100_000:
+        return None
     radials = dict(_RADIAL.findall(text))
     if "1" in radials and "2" in radials:
-        return radius, (float(radials["1"]) % 360.0, float(radials["2"]) % 360.0)
+        # The sector runs clockwise from Radial2 to Radial1: the one past Rieti sector
+        # ("Radial1=120, Radial2=300", the same area as SeeYou's A12=210) was turned in around
+        # 30 deg by every pilot (spec 006, review of step 2a).
+        return radius, (float(radials["2"]) % 360.0, float(radials["1"]) % 360.0)
     return radius, None
 
 
@@ -188,7 +196,7 @@ def flight_turns(track: Track, start_utc_s: float, task: PastTask) -> list[tuple
 def turn_spots(
     turns: list[tuple[float, float, str, str]], within_m: float, min_flights: int
 ) -> list[TurnSpot]:
-    """Busy turn places: the turn with most others within ``within_m`` leads a spot made of
+    """Busy turn places: the turn with most flights within ``within_m`` leads a spot made of
     those turns (its position is their mean), and so on. ``turns``: (lat, lon, flight, day)."""
     left = list(range(len(turns)))
     lat = np.array([x[0] for x in turns], dtype=np.float64)
@@ -197,11 +205,12 @@ def turn_spots(
     while left:
         idx = np.array(left)
         near = [idx[_distances(lat[i], lon[i], lat[idx], lon[idx]) <= within_m] for i in left]
-        lead = max(range(len(left)), key=lambda j: (len(near[j]), -left[j]))
+        flights_near = [len({turns[i][2] for i in members}) for members in near]
+        lead = max(range(len(left)), key=lambda j: (flights_near[j], len(near[j]), -left[j]))
         members = near[lead]
         flights = {turns[i][2] for i in members}
         if len(flights) < min_flights:
-            break  # the busiest place left has too few flights: so has every other
+            break  # the place with most flights left has too few: so has every other
         spots.append(TurnSpot(
             f"S{len(spots) + 1}", float(np.mean(lat[members])), float(np.mean(lon[members])),
             len(flights), len({turns[i][3] for i in members}),

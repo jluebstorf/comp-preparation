@@ -28,6 +28,7 @@ from comp_prep.geo.terrain import ATTRIBUTION, Terrain
 from comp_prep.routes.network import distance_to_path_m
 from comp_prep.routes.network_file import Network
 from comp_prep.task.aat import PLANNED, AatPlan, TurnRow, hm
+from comp_prep.task.areas import areas_of
 from comp_prep.task.critical import (
     COMMIT,
     FEW_FIELDS,
@@ -148,18 +149,27 @@ def _map_page(
     def xy(lat: float, lon: float) -> tuple[float, float]:
         return _xy(lat, lon, lat0)
 
-    # task: legs and zones
+    # task: legs and zones; AAT areas as the planner reads them (a symmetric sector is turned
+    # from its legs), keyed by their place among the points
     tx, ty = zip(*(xy(p.lat_deg, p.lon_deg) for p in task.points), strict=True)
     ax.plot(tx, ty, color="black", lw=0.6, ls=(0, (4, 3)), zorder=2)
-    for tp in task.points:
+    areas = {a.index + 1: a for a in areas_of(task)} if task.aat else {}
+    for i, tp in enumerate(task.points):
         x, y = xy(tp.lat_deg, tp.lon_deg)
         r = tp.zone.radius_m / M_PER_DEG
         zone = tp.zone
-        if (
+        area = areas.get(i)
+        if area is not None and (area.sides is not None or area.inner_m > 0):
+            # bearings clockwise from north -> angles anticlockwise from east
+            sides = area.sides or (0.0, 360.0)
+            ax.add_patch(Wedge((x, y), r, 90 - sides[1], 90 - sides[0],
+                               width=r - area.inner_m / M_PER_DEG, fill=False,
+                               color="black", lw=0.6, zorder=2))  # fmt: skip
+        elif (
             zone.kind == SECTOR
             and zone.start_radial_deg is not None
             and (zone.end_radial_deg is not None)
-        ):  # bearings clockwise from north -> angles anticlockwise from east
+        ):
             ax.add_patch(Wedge((x, y), r, 90 - zone.end_radial_deg, 90 - zone.start_radial_deg,
                                width=r - zone.inner_radius_m / M_PER_DEG, fill=False,
                                color="black", lw=0.6, zorder=2))  # fmt: skip

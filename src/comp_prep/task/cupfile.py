@@ -8,6 +8,7 @@ line are not part of the task. SeeYou files carry no minimum finish height: give
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 from comp_prep.geo.cup import (
@@ -62,15 +63,24 @@ def zone_from_options(options: dict[str, str], name: str) -> Zone:
         ) from None
     if options.get("line", "0").strip() == "1":
         return Zone(LINE, radius)
-    if angle >= 180.0 and "r2" not in options:
+    try:  # SeeYou writes "R2=0m" when there is no second zone
+        second = _zone_length_m(options["r2"]) > 0 if "r2" in options else False
+    except ValueError:
+        second = True  # unreadable: treated as a shape the AAT planner refuses
+    if angle >= 180.0 and not second:
         return Zone(CYLINDER, radius)
-    if "r2" in options or not 0.0 < angle < 180.0:
+    if second or not 0.0 < angle < 180.0:
         return Zone(SECTOR, radius)  # keyhole and other shapes: a racing task turns at the point
     style = options.get("style", "").strip()
-    if style == "0":  # fixed direction: A12 is the bearing of the sector's middle
+    if style == "0":
+        # Fixed direction. A12 points from the sector back to the point: the sector opens
+        # towards A12 + 180 (XCSoar's SeeYou reader; confirmed on real Rieti 2025 logs, where
+        # all 19 pilots turned in the half opposite to A12=210, i.e. around 30 deg).
         try:
-            axis = float(options["a12"])
+            axis = (float(options["a12"]) + 180.0) % 360.0
         except (KeyError, ValueError):
+            return Zone(SECTOR, radius)
+        if not math.isfinite(axis):
             return Zone(SECTOR, radius)
         return Zone(SECTOR, radius, start_radial_deg=(axis - angle) % 360.0,
                     end_radial_deg=(axis + angle) % 360.0)  # fmt: skip

@@ -46,6 +46,7 @@ from comp_prep.task.planner import (
     UNSAFE,
     Leg,
     LegCache,
+    LegKey,
     LegResult,
     Option,
     Planner,
@@ -62,6 +63,11 @@ NEARER = "nearer"
 PLANNED = "planned"
 FARTHER = "farther"
 
+UNREACHED = (
+    "the turns that fit the time best cannot be reached on known routes or gaps: "
+    "the next best turns are used"
+)
+NO_TIME_FIT = "the plan is {m:.0f} min {how} the target"
 TOO_SHORT = "task ends early at this speed: {m:.0f} min short - turn deeper than the known places"
 TOO_LONG = "you finish late at this speed: {m:.0f} min over even with the nearest turns"
 LATE = "no turns fit the time exactly: the plan is {m:.0f} min over the target"
@@ -72,9 +78,10 @@ class AatSettings:
     target_extra_s: float = 300.0  # PO 2026-12-01: minimum time + 5 minutes
     window_s: float = 900.0  # up to 15 minutes above the target counts as on target
     step_s: float = 300.0  # a nearer / farther turn changes the time by at least 5 minutes
-    turn_within_max_m: float = 3000.0  # a route passing this close turns at a choice
-    turn_within_min_m: float = 500.0
+    turn_within_max_m: float = 3000.0  # a route passing this close turns at a choice ...
+    # ... but never farther than the choice is from the area's edge (else it turns outside)
     max_combos: int = 6
+    max_fallback: int = 30  # combinations tried, a few at a time, if none of the best works
     max_enumerated: int = 400_000
 
 
@@ -152,7 +159,7 @@ def turn_choices(area: Area, network: Network, settings: AatSettings) -> list[Tu
 
     def within(point: Point) -> float:
         room = area.room_m(point)
-        return max(settings.turn_within_min_m, min(settings.turn_within_max_m, room))
+        return min(settings.turn_within_max_m, room)
 
     out: list[TurnChoice] = []
     for a in network.areas.values():
@@ -207,6 +214,7 @@ def _thin(choices: list[list[TurnChoice]], limit: int) -> list[list[TurnChoice]]
 class Fit:
     combos: list[tuple[TurnChoice, ...]]  # to plan, best first
     note: str
+    more: list[tuple[TurnChoice, ...]] = field(default_factory=list)  # next best, if none works
 
 
 def fit_to_time(task: Task, choices: list[list[TurnChoice]], speed_ms: float, min_time_s: float,
@@ -215,7 +223,7 @@ def fit_to_time(task: Task, choices: list[list[TurnChoice]], speed_ms: float, mi
     combos, dist = _distance_table(task, choices)
     low = speed_ms * (min_time_s + settings.target_extra_s)
     high = low + speed_ms * settings.window_s
-    rank = np.array([sum(choices[k][i].rank for k, i in enumerate(row)) for row in combos])
+    rank = sum(np.array([c.rank for c in choices[k]])[combos[:, k]] for k in range(len(choices)))
     on = np.flatnonzero((dist >= low) & (dist <= high))
     note = ""
     if on.size:
@@ -230,7 +238,13 @@ def fit_to_time(task: Task, choices: list[list[TurnChoice]], speed_ms: float, mi
         order = np.array([int(np.argmax(dist))])
         note = TOO_SHORT.format(m=(low - dist[order[0]]) / speed_ms / 60)
     picked = [tuple(choices[k][i] for k, i in enumerate(combos[j])) for j in order]
-    return Fit(picked, note)
+    # next best: nearest to the target window first (minutes off it), then most flown places
+    off = np.where(dist < low, low - dist, np.where(dist > high, dist - high, 0.0)) / speed_ms
+    taken = set(order.tolist())
+    nxt = [j for j in np.lexsort((dist, rank, np.round(off / 60.0))) if j not in taken]
+    more = [tuple(choices[k][i] for k, i in enumerate(combos[j]))
+            for j in nxt[: settings.max_fallback]]  # fmt: skip
+    return Fit(picked, note, more)
 
 
 def racing_task(task: Task, combo: Sequence[TurnChoice]) -> Task:
@@ -272,6 +286,7 @@ class AatPlanner:
         self.areas = areas_of(task)
         self.choices = [turn_choices(a, network, self.aat) for a in self.areas]
         self._planners: dict[tuple[str, ...], Planner] = {}
+        self._fast_keys: set[LegKey] = set()
 
     @property
     def speed_ms(self) -> float:
@@ -310,15 +325,20 @@ class AatPlanner:
         fit = fit_to_time(self.task, self.choices, self.speed_ms, self.task.task_time_s or 0.0,
                           self.aat)  # fmt: skip
         found: list[tuple[Option, tuple[TurnChoice, ...]]] = []
-        fast = self._best(fit.combos, lambda p: p.base_cost)
+        combos, rest = fit.combos, list(fit.more)
+        fast = self._best(combos, lambda p: p.base_cost)
+        while fast is None and rest:  # none of the best can be reached: try the next ones
+            combos, rest = rest[: self.aat.max_combos], rest[self.aat.max_combos :]
+            fast = self._best(combos, lambda p: p.base_cost)
         if fast is None:
             return []
         found.append((self.planner(fast[0]).option(FAST, fast[1]), fast[0]))
-        safest = self._best(fit.combos, lambda p: p.safe_cost)
+        safest = self._best(combos, lambda p: p.safe_cost)
         if safest is not None:
             found.append((self.planner(safest[0]).option(SAFEST, safest[1]), safest[0]))
         used = {leg.key for leg in fast[1]}
-        alternative = self._best(fit.combos, lambda p: p.alternative_cost(used))
+        self._fast_keys = used
+        alternative = self._best(combos, lambda p: p.alternative_cost(used))
         if alternative is not None:
             found.append((self.planner(alternative[0]).option(ALTERNATIVE, alternative[1]),
                           alternative[0]))  # fmt: skip
@@ -326,10 +346,24 @@ class AatPlanner:
         kept = self.planner(fast[0]).merge([option for option, _ in found])
         for option in kept:
             combo = combo_of[id(option)]
+            planned = planned_distance_m(self.task, combo)
+            note = fit.note if combo in fit.combos else self._fallback_note(planned)
             option.aat = AatPlan(self.speed_kmh, self.speed_note, self.task.task_time_s or 0.0,
-                                 combo, planned_distance_m(self.task, combo), fit.note)  # fmt: skip
+                                 combo, planned, note)  # fmt: skip
             option.aat.areas = [self._area_turns(option, combo, i) for i in range(len(combo))]
         return kept
+
+    def _fallback_note(self, planned_m: float) -> str:
+        """Why the plan is not the best fit, and how far off the time it is."""
+        low = self.speed_ms * ((self.task.task_time_s or 0.0) + self.aat.target_extra_s)
+        high = low + self.speed_ms * self.aat.window_s
+        if planned_m < low:
+            return f"{UNREACHED}; " + NO_TIME_FIT.format(m=(low - planned_m) / self.speed_ms / 60,
+                                                         how="short of")  # fmt: skip
+        if planned_m > high:
+            return f"{UNREACHED}; " + NO_TIME_FIT.format(m=(planned_m - low) / self.speed_ms / 60,
+                                                         how="over")  # fmt: skip
+        return UNREACHED
 
     # --- shorten and extend ---------------------------------------------------------------
     def _turn_part(
@@ -348,7 +382,13 @@ class AatPlanner:
         return commit, no_field, label, reasons
 
     def _cost_for(self, role: str, planner: Planner) -> Callable[[Leg], float]:
-        return planner.safe_cost if role == SAFEST else planner.base_cost
+        """The same search as the option's own, so a row's heights belong to the way the option
+        would fly with that turn."""
+        if role == SAFEST:
+            return planner.safe_cost
+        if role == ALTERNATIVE:
+            return planner.alternative_cost(self._fast_keys)
+        return planner.base_cost
 
     def _area_turns(self, option: Option, combo: tuple[TurnChoice, ...], k: int) -> AreaTurns:
         planned_m = planned_distance_m(self.task, combo)

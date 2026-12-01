@@ -123,10 +123,15 @@ def run_task(
                   "written.")  # fmt: skip
             return 2
         try:
-            areas_of(task)
+            areas = areas_of(task)
         except TaskFileError as error:
             print(f"Cannot plan: {error}. No sheet was written.")
             return 2
+        for area in areas:
+            if area.sides is not None:  # check these against the briefing (AC10)
+                print(f"  area {area.name}: sector {area.outer_m / 1000:g} km from "
+                      f"{area.sides[0]:.0f} to {area.sides[1]:.0f} deg clockwise (opens towards "
+                      f"{area.axis_deg:.0f} deg)")  # fmt: skip
     elif speed_kmh is not None:
         print("  Note: --speed is used only for assigned area tasks; this is a racing task.")
     try:
@@ -186,6 +191,11 @@ def run_task(
         planner = Planner(task, network, fields, ratio=glide.ratio, terrain=terrain,
                           safety=safety)  # fmt: skip
         options, max_gap_km = planner.options(), planner.settings.max_gap_km
+    if not options and task.aat:
+        print(f"No way around the task was found with any turns near the time at {speed_kmh:.0f} "
+              f"km/h (areas more than {max_gap_km:.0f} km from every climb area?); try another "
+              "--speed. No sheet was written.")  # fmt: skip
+        return 1
     if not options:
         print(f"No way around the task was found (turnpoints more than {max_gap_km:.0f} km "
               "from every climb area?). No sheet was written.")  # fmt: skip

@@ -205,7 +205,8 @@ def test_turn_choices_are_climb_areas_turn_spots_and_depth_points() -> None:
     ]
     by_name = {c.name: c for c in choices}
     assert by_name["T3"].within_m == 3000.0  # 15 km from the edge: the most, 3 km
-    assert by_name["TP far edge"].within_m == 500.0  # on the edge: the least, 500 m
+    assert by_name["TP far edge"].within_m == 0.0  # on the edge: only flying through counts
+    assert by_name["S1"].within_m == pytest.approx(3000.0, abs=50)  # 9 km from the edge: 3 km
     assert by_name["S1"].text == "fast pilots' turn spot S1 (7 flights)"
     assert by_name["T3"].rank < by_name["TP 1/2 deep"].rank
 
@@ -314,4 +315,128 @@ def test_an_aat_without_a_minimum_time_is_refused() -> None:
 def test_hm_rounds_half_up_and_signs_changes() -> None:
     assert hm(90) == "0:02" and hm(-90) == "-0:02" and hm(29) == "0:00"
     assert hm(3600 + 300, signed=True) == "+1:05" and hm(0, signed=True) == "0:00"
-    assert math.isclose(1.0, 1.0)
+
+
+def test_a_route_near_the_edge_never_turns_outside_the_area() -> None:
+    (area,) = areas_of(_aat(Zone(CYLINDER, 15000.0)))
+    for choice in turn_choices(area, _network(), AatSettings()):
+        # every point a route may pass to count as turning here lies inside the area
+        assert choice.within_m <= area.room_m(choice.point) + 1e-6
+
+
+def test_the_tip_of_a_sector_has_no_room() -> None:
+    (area,) = areas_of(_aat(Zone(SECTOR, 15000.0, start_radial_deg=0.0, end_radial_deg=180.0)))
+    assert area.room_m(_east(40)) == 0.0
+
+
+def test_alternative_rows_are_planned_with_the_alternative_search() -> None:
+    from comp_prep.task.planner import ALTERNATIVE, FAST, SAFEST
+
+    planner = _planner(_aat(Zone(CYLINDER, 15000.0)))
+    (option,) = planner.options()
+    assert option.aat is not None
+    inner = planner.planner(option.aat.choices)
+    leg = option.legs[1].leg  # on the fast way: the alternative search makes it dearer
+    base = inner.base_cost(leg)
+    assert planner._cost_for(FAST, inner)(leg) == base
+    assert planner._cost_for(ALTERNATIVE, inner)(leg) == pytest.approx(
+        base * inner.settings.alternative_factor
+    )
+    assert planner._cost_for(SAFEST, inner)(leg) == inner.safe_cost(leg)
+
+
+# --- several areas, thinning, fallback (review of step 2a) -----------------------------------
+
+
+def _two_areas(min_time_s: float = 1800.0) -> Task:
+    return Task(
+        "AAT day",
+        (
+            TaskPoint(START, "S", *_east(-5), Zone(LINE, 5000.0)),
+            TaskPoint(TURN, "A1", *_east(20), Zone(CYLINDER, 3000.0)),
+            TaskPoint(TURN, "A2", *_east(40), Zone(CYLINDER, 3000.0)),
+            TaskPoint(FINISH, "F", *_east(-5), Zone(CYLINDER, 3000.0)),
+        ),
+        True,
+        min_time_s,
+    )
+
+
+def test_distance_table_adds_the_legs_through_every_area() -> None:
+    from comp_prep.task.aat import _distance_table
+
+    task = _two_areas()
+    a = [[_choice("a5", 5.0, 1), _choice("a10", 10.0, 1)]]
+    b = [_choice("b20", 20.0, 1), _choice("b30", 30.0, 1)]
+    c = [_choice("c15", 15.0, 1)]
+    combos, dist = _distance_table(task, [a[0], b, c])
+    # hand sums along the line (start/finish 5 km west): 10 -> 30 -> 15 -> finish
+    # = 15 + 20 + 15 + 20 = 70 km; 5 -> 20 -> 15 -> finish = 10 + 15 + 5 + 20 = 50 km
+    by_combo = {tuple(int(i) for i in row): d for row, d in zip(combos, dist, strict=True)}
+    assert len(by_combo) == 4
+    assert by_combo[(1, 1, 0)] == pytest.approx(70_000, abs=5)
+    assert by_combo[(0, 0, 0)] == pytest.approx(50_000, abs=5)
+
+
+def test_two_areas_turn_at_their_climb_areas_with_a_be_here_time_for_each() -> None:
+    (option,) = _planner(_two_areas()).options()
+    assert option.aat is not None
+    assert [c.name for c in option.aat.choices] == ["T2", "T3"]
+    # 25 + 20 + 45 = 90 km; at 120 km/h: be at T2 after 25 km (0:13), at T3 after 45 km (0:23)
+    assert option.aat.planned_m == pytest.approx(90_000, abs=50)
+    planned = [next(r for r in a.rows if r.role == PLANNED) for a in option.aat.areas]
+    assert [hm(r.be_here_s or 0) for r in planned] == ["0:13", "0:23"]
+    assert [a.area.name for a in option.aat.areas] == ["A1", "A2"]
+
+
+def test_thinning_keeps_depth_points_and_the_busiest_places() -> None:
+    from comp_prep.task.aat import _thin
+
+    def area(k: int) -> list[TurnChoice]:
+        known = [TurnChoice(k, "A", f"T{k}{i}", CLIMB_AREA, _east(i), 10 + i, 3000.0, 1)
+                 for i in range(5)]  # fmt: skip
+        depth = [TurnChoice(k, "A", f"D{k}{i}", DEPTH, _east(i), 0, 0.0, 3) for i in range(5)]
+        return known + depth
+
+    lists = _thin([area(0), area(1), area(2)], 300)
+
+    assert math.prod(len(c) for c in lists) <= 300
+    for choices in lists:
+        assert sum(c.kind == DEPTH for c in choices) == 5  # every depth point kept
+        known = [c.flights for c in choices if c.kind == CLIMB_AREA]
+        assert known == sorted(known) and (not known or known[-1] == 14)  # busiest kept
+
+
+def test_when_the_best_turns_cannot_be_reached_the_next_best_are_used_and_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from comp_prep.task.aat import UNREACHED
+
+    real = Planner.search
+
+    def search(self: Planner, cost):  # type: ignore[no-untyped-def]
+        if any(tp.name == "T3" for tp in self.task.turnpoints):
+            return None  # the climb area cannot be reached in this test
+        return real(self, cost)
+
+    monkeypatch.setattr(Planner, "search", search)
+    planner = AatPlanner(
+        _aat(Zone(CYLINDER, 15000.0)),
+        _network(),
+        FIELDS,
+        speed_kmh=120.0,
+        speed_note="test",
+        ratio=RATIO,
+        terrain=Flat(),  # type: ignore[arg-type]
+        safety=SAFETY,
+        aat=AatSettings(max_combos=1),
+    )  # only T3 planned first
+    (option,) = planner.options()
+    assert option.aat is not None
+    assert option.aat.choices[0].name != "T3"
+    assert option.aat.note.startswith(UNREACHED)
+
+
+def test_no_options_when_no_turns_can_be_reached(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Planner, "search", lambda self, cost: None)
+    assert _planner(_aat(Zone(CYLINDER, 15000.0))).options() == []

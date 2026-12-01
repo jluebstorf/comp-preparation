@@ -260,25 +260,34 @@ comes from the spec 004 engine exactly as in step 1.
   picks it; turns of 2+ fast flights within 3 km of the busiest one form a spot, its position
   their mean; 74 spots from 482 turns) and the **typical AAT speed** (median over past AAT days
   of each day's top-5 15 m speeds: 121 km/h from 24 days). No flight ids or names.
-- **Areas**: cylinders, sectors with both sides (SeeYou Style 0 with A12, XCSoar Sector /
+- **Areas**: cylinders, sectors with both sides (SeeYou Style 0, XCSoar Sector /
   AnnularSector with an inner radius) and SeeYou symmetric sectors (opened away from both
   legs). Other shapes (lines, keyholes, sectors turned "to next / previous / start") are refused
-  with a plain message.
+  with a plain message. The command prints each sector's sides to check against the briefing.
+- **Sector direction** (review 2026-12-01): SeeYou's A12 points from the sector back to the
+  point, so a fixed sector opens towards A12 + 180; the catalogue's "Radial1=120, Radial2=300"
+  is the arc clockwise from Radial2 to Radial1. Both were checked on the one real Rieti sector
+  (2025-08-07, 070Petogna, A12=210): all 19 pilots' logs turn in the half around 30 deg.
+  "R2=0m" (always written by SeeYou) means no second zone.
 - **Turn choices**: climb areas inside, turn spots inside, depth points at 0, 1/4, 1/2, 3/4 and
   full depth along the line away from both legs (a sector: along its middle). A known route
-  "turns" at a choice when it passes within its distance to the area's edge, at least 500 m and
-  at most 3 km (so it really is inside the area); otherwise the plan flies through the choice
-  (computed, dashed).
+  "turns" at a choice when it passes within its distance to the area's edge, at most 3 km (so
+  it really is inside the area; at the edge only flying through the choice counts); otherwise
+  the plan flies through the choice (computed, dashed). Planned distance and times assume the
+  turn at the choice itself.
 - **Fitting the time**: every combination of choices (thinned to 400,000 if needed, busiest
   places and depth points kept) gets its planned distance (start, turns, finish centre to
   centre). On target = planned time from minimum time + 5 min to 15 min above that. The six on
   target built most on flown places (turn spots, then climb areas with routes, other climb
   areas, depth points) are planned with the step 1 planner, each turn a small cylinder; options
   are picked over all six (most flown by fast pilots, safest, alternative) and merged as in step
-  1. The heights are exactly the step 1 engine's: a test checks the AAT legs against a racing
-  task with the same turns.
+  1. If none of the six can be reached, the next best (nearest to the time window, up to 30) are
+  tried six at a time, and the sheet says so ("the turns that fit the time best cannot be
+  reached ..."). The heights are exactly the step 1 engine's: a test checks the AAT legs
+  against a racing task with the same turns.
 - **Shorten / extend**: per area the nearer and farther choice that changes the planned time by
-  at least 5 min (the smallest such change), planned again with the other turns kept; the row
+  at least 5 min (the smallest such change), planned again with the other turns kept and with
+  the same search as the option itself (fast, safest or alternative); the row
   shows km and minutes, the highest commit height of the legs into and out of the turn, and the
   worst label of those legs with its reasons. "Be here by" = planned distance from the start to
   the turn / speed.
@@ -294,11 +303,13 @@ each area (median, in task order).
 
 | Task | Speed (top 5) | Fast pilots | Planned km (option 1) | Fast pilots flew km (median) | Turn distance per area, km | Option 1 label |
 |---|---|---|---|---|---|---|
-| 2025-08-07 T4 | 134 km/h | 4 | 393 | 404 | 6, 1, 12, 11 | UNSAFE |
-| 2025-08-09 T6 | 123 km/h | 4 | 381 | 394 | 2, 2, 10, 1, 6, 1 | UNSAFE |
-| 2026-08-06 T2 | 141 km/h | 7 | 393 | 394 | 10, 5, 7, 2 | UNSAFE |
-| 2026-08-11 T7 | 154 km/h | 7 | 437 | 452 | 5, 0, 6, 2, 12, 3 | UNSAFE |
+| 2025-08-07 T4 | 134 km/h | 4 | 392 | 404 | 6, 1, 6, 10 | UNSAFE |
+| 2025-08-09 T6 | 123 km/h | 4 | 381 | 394 | 2, 9, 15, 1, 4, 1 | UNSAFE |
+| 2026-08-06 T2 | 141 km/h | 7 | 393 | 394 | 10, 10, 7, 2 | UNSAFE |
+| 2026-08-11 T7 | 154 km/h | 7 | 438 | 452 | 16, 0, 3, 7, 7, 2 | UNSAFE |
 | 2026-08-18 T1 | 124 km/h | 5 | 342 | 367 | 19, 8, 6, 5, 12 | CAUTION |
+
+(Run again after review round 1: sector direction corrected, edge turns flown through.)
 
 Reading: at the day's real speed the plan's distance is 0-7 % shorter than what the fast pilots
 flew (they finish a little after the minimum time, the plan aims at +5 min), and most planned
@@ -336,7 +347,7 @@ commit height on routes like R104 (L'Aquila) and R75 that only 1 climb in 10 rea
 | AC5 | `test_option_on_known_routes_with_checked_fields_is_ok`, `test_final_glide_through_a_turnpoint_without_route_data_stays_caution`, `test_known_route_with_checked_field_below_the_median_top_is_ok`, `test_commit_above_the_median_climb_top_is_caution`, `test_commit_above_the_90th_percentile_climb_top_is_unsafe`, `test_too_few_tops_for_a_90th_percentile_is_said`, `test_unknown_climb_tops_are_caution`, `test_trap_is_unsafe`, `test_no_reachable_field_is_unsafe`, `test_field_not_checked_by_the_po_is_caution`, `test_route_with_few_flights_is_caution`, `test_unknown_terrain_is_caution`, `test_option_label_is_the_worst_leg`, `test_quick_label_matches_the_full_label_and_is_cached` | ✅ |
 | AC6 | `test_commit_height_on_a_known_route_is_the_safety_engine_number` (oracle 1800 m), `test_final_glide_height_without_a_finish_minimum_is_the_engine_number` (oracle 900 m), `test_minimum_finish_height_raises_the_final_glide` (oracle 1700 m), `test_minimum_finish_height_above_*`, `test_way_back_*`, `test_no_field_near_the_start_*`, `test_start_field_out_of_reach_*`, `test_point_of_no_return_appears_when_the_start_field_goes_out_of_reach` (oracle 30 km), `test_critical_points_*`, `test_few_fields_*`, `test_routes_step2.py::test_commit_height_without_the_return_part_is_the_same_number` | ✅ |
 | AC7 | `test_task_run.py::test_command_prints_the_task_and_options_and_writes_one_pdf` (dated name), `test_task_sheet.py` (label words, reasons, computed marks, date, disclaimer, assumptions); layout checked by eye on real tasks (map and table pages) | ✅ |
-| AC8 | `test_task_run.py` (missing / older network, changed checked list, unreadable database, missing terrain and wind, AAT refused, output folder guard); 13-23 s on real tasks | ✅ |
+| AC8 | `test_task_run.py` (missing / older network, changed checked list, unreadable database, missing terrain and wind, output folder guard); 13-23 s on real tasks | ✅ |
 | AC9 | table above (script run on the PO's Mac, not a unit test: needs the real flights) | ✅ |
 | AC10 | `test_task_run.py::test_aat_prints_areas_speed_turns_and_writes_a_pdf`, `test_aat_without_a_speed_uses_the_typical_past_speed`, `test_aat_refusals_write_nothing` (no minimum time, speed outside 50-200, unreadable area), `test_aat_without_any_speed_asks_for_one`; `test_task_file.py` (fixed / symmetric sectors, keyhole, XCSoar Sector / AnnularSector / MatCylinder, refusals); `test_task_aat.py` (areas: depth line, sector sides, symmetric sector, refusals, room to the edge); `test_routes_turns.py::test_typical_aat_speed_*`, `test_network_file_keeps_turn_spots_and_speed_without_flight_ids` | ✅ |
 | AC11 | `test_task_aat.py::test_turn_choices_are_climb_areas_turn_spots_and_depth_points`, `test_fit_prefers_flown_places_among_the_turns_on_target`, `test_fit_says_when_the_task_ends_early_or_late`, `test_planned_distance_is_centre_to_turn_to_centre`, `test_aat_turns_at_a_climb_area_and_its_heights_are_the_racing_planner_heights` (oracle 1400 m), `test_a_faster_speed_plans_deeper_turns_never_other_heights`; `test_routes_turns.py` (turn = deepest fix, order, start, sector sides, spots, only fast flights); `test_task_run.py::test_aat_too_short_for_the_speed_says_so` | ✅ |

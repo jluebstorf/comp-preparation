@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import pytest
 from test_task_planner import (
     FIELDS,
     A,
@@ -153,3 +154,49 @@ def test_aat_sheet_with_a_sector_area_is_written(tmp_path: Path) -> None:
     pdf = tmp_path / "sheet.pdf"
     write_sheet(pdf, task, options, _network(), AAT_FIELDS, Flat(), "test", "2027-08-03")  # type: ignore[arg-type]
     assert pdf.read_bytes().startswith(b"%PDF")
+
+
+def test_symmetric_sector_area_is_drawn_as_the_wedge_the_planner_uses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from matplotlib.patches import Wedge
+    from test_task_aat import FIELDS as AAT_FIELDS
+    from test_task_aat import Flat, _aat, _network
+    from test_task_aat import _planner as _aat_planner
+
+    import comp_prep.task.sheet as sheet
+    from comp_prep.task.model import SECTOR, SYMMETRIC, Zone
+
+    drawn: list[tuple[float, float]] = []
+    real = Wedge
+
+    def wedge(*args: object, **kw: object) -> object:
+        drawn.append((float(args[2]), float(args[3])))  # type: ignore[arg-type]
+        return real(*args, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr("comp_prep.task.sheet.Wedge", wedge)
+    task = _aat(Zone(SECTOR, 15000.0, orientation=SYMMETRIC, half_angle_deg=45.0))
+    sheet.write_sheet(tmp_path / "s.pdf", task, _aat_planner(task).options(), _network(),
+                      AAT_FIELDS, Flat(), "test", "2027-08-03")  # type: ignore[arg-type]  # fmt: skip
+    # opened east (45-135 deg bearing) = 90-135 = -45 .. 90-45 = 45 deg anticlockwise from east
+    assert drawn and drawn[0] == pytest.approx((-45.0, 45.0), abs=0.5)
+
+
+def test_an_unsafe_turn_row_is_marked_unsafe_with_its_reasons() -> None:
+    import dataclasses
+
+    from comp_prep.task.aat import FARTHER
+    from comp_prep.task.sheet import _aat_entries
+
+    option = _aat_option()
+    assert option.aat is not None
+    area = option.aat.areas[0]
+    planned = area.rows[1]
+    unsafe = dataclasses.replace(planned, role=FARTHER, delta_m=20000.0, delta_s=600.0,
+                                 commit_m_msl=None, no_field=True, label="UNSAFE",
+                                 reasons=("no usable field reachable: too far",),
+                                 be_here_s=None)  # fmt: skip
+    option.aat.areas[0] = dataclasses.replace(area, rows=(planned, unsafe))
+    lines = _texts(_aat_entries(option.aat))
+    assert "farther: +20 km +0:10  NO FIELD  UNSAFE" in lines
+    assert any("UNSAFE: no usable field reachable: too far" in t for t in lines)

@@ -53,7 +53,9 @@ class Area:
         room = self.outer_m - d
         if self.inner_m > 0:
             room = min(room, d - self.inner_m)
-        if self.sides is not None and d > 0:
+        if self.sides is not None and d == 0:
+            return 0.0  # the tip of a sector: right beside both sides
+        if self.sides is not None:
             bearing = bearing_deg(*self.centre, *point)
             off = min(
                 _angle_between(bearing, self.sides[0]), _angle_between(bearing, self.sides[1])

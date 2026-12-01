@@ -290,11 +290,28 @@ def test_impossible_minimum_finish_height_is_refused() -> None:
 
 
 def test_cup_fixed_sector_gives_its_sides_from_direction_and_half_angle() -> None:
+    # A12 points back to the point: the sector opens towards A12 + 180 (here west, 270 deg)
     zones = [ZONES[0], "ObsZone=1,Style=0,R1=20km,A1=45,A12=90,AAT=1", ZONES[2], ZONES[3]]
     zone = parse_cup_task(_cup(TASK_LINE, *zones)).points[1].zone
     assert zone.kind == SECTOR and zone.radius_m == 20000
-    assert (zone.start_radial_deg, zone.end_radial_deg) == (45.0, 135.0)
-    assert zone.text() == "sector 20 km 45-135 deg"
+    assert (zone.start_radial_deg, zone.end_radial_deg) == (225.0, 315.0)
+    assert zone.text() == "sector 20 km 225-315 deg"
+
+
+def test_cup_fixed_sector_from_a_real_rieti_task_opens_where_the_pilots_turned() -> None:
+    # Rieti 2025 (070Petogna): "Style=0,R1=20000m,A1=90,A12=210"; all 19 pilots' logs turn in
+    # the half around 30 deg (the catalogue: "Radial1=120, Radial2=300")
+    zones = [ZONES[0], "ObsZone=1,Style=0,R1=20000m,A1=90,R2=0m,A2=0,A12=210,AAT=1", ZONES[2],
+             ZONES[3]]  # fmt: skip
+    zone = parse_cup_task(_cup(TASK_LINE, *zones)).points[1].zone
+    assert (zone.start_radial_deg, zone.end_radial_deg) == (300.0, 120.0)
+
+
+@pytest.mark.parametrize("a12", ["nan", "inf", "x"])
+def test_cup_fixed_sector_with_an_unreadable_direction_has_no_sides(a12: str) -> None:
+    zones = [ZONES[0], f"ObsZone=1,Style=0,R1=20km,A1=45,A12={a12},AAT=1", ZONES[2], ZONES[3]]
+    zone = parse_cup_task(_cup(TASK_LINE, *zones)).points[1].zone
+    assert zone.kind == SECTOR and zone.start_radial_deg is None
 
 
 def test_cup_symmetric_sector_keeps_its_orientation_for_the_planner() -> None:
@@ -329,3 +346,22 @@ def test_xcsoar_mat_cylinder_is_a_cylinder() -> None:
 def test_xcsoar_sector_without_readable_sides_is_refused(oz: str) -> None:
     with pytest.raises(TaskFileError):
         parse_tsk(_tsk(tp="Area", oz=oz))
+
+
+def test_xcsoar_cylinder_without_a_radius_is_refused() -> None:
+    with pytest.raises(TaskFileError):
+        parse_tsk(TSK.format(type="RT", tp="Turn", oz="Cylinder", extra="").replace(
+            'type="Cylinder" radius="1000"', 'type="Cylinder"'))  # fmt: skip
+
+
+def test_xcsoar_mat_cylinder_without_a_radius_is_one_mile() -> None:
+    task = parse_tsk(TSK.format(type="RT", tp="Turn", oz="MatCylinder", extra="").replace(
+        'type="MatCylinder" radius="1000"', 'type="MatCylinder"'))  # fmt: skip
+    assert task.points[1].zone.radius_m == pytest.approx(1609.344)
+
+
+def test_cup_cylinder_with_an_empty_second_zone_stays_a_cylinder() -> None:
+    zones = [ZONES[0], "ObsZone=1,Style=1,SpeedStyle=1,R1=18000m,A1=180,R2=0m,A2=0,AAT=1",
+             ZONES[2], ZONES[3]]  # fmt: skip
+    zone = parse_cup_task(_cup(TASK_LINE, *zones)).points[1].zone
+    assert zone.kind == CYLINDER and zone.radius_m == 18000
