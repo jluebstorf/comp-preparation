@@ -8,6 +8,7 @@ from xml.etree.ElementTree import Element
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
+from comp_prep.task.cupfile import read_cup_task
 from comp_prep.task.model import (
     CYLINDER,
     FINISH,
@@ -25,6 +26,7 @@ from comp_prep.task.model import (
 MAX_FILE_BYTES = 1_000_000
 AAT_TYPES = {"AAT", "MAT"}
 ROLES = {"start": START, "turn": TURN, "area": TURN, "finish": FINISH}
+UNSUPPORTED = {"optionalstart": "optional starts are not supported; save the task with one start"}
 
 
 def _number(element: Element, key: str, what: str) -> float:
@@ -58,7 +60,10 @@ def parse_tsk(text: str) -> Task:
         raise TaskFileError(f"the file holds '{root.tag}', not one XCSoar task")
     points = []
     for i, element in enumerate(root.findall("Point")):
-        role = ROLES.get((element.get("type") or "").lower())
+        kind = (element.get("type") or "").lower()
+        if kind in UNSUPPORTED:
+            raise TaskFileError(f"point {i + 1} of the task: {UNSUPPORTED[kind]}")
+        role = ROLES.get(kind)
         waypoint = element.find("Waypoint")
         location = waypoint.find("Location") if waypoint is not None else None
         if role is None or waypoint is None or location is None:
@@ -74,6 +79,9 @@ def parse_tsk(text: str) -> Task:
         raise TaskFileError("the task must begin with a start and end with a finish")
     task_type = (root.get("type") or "").upper()
     has_area = any((p.get("type") or "").lower() == "area" for p in root.findall("Point"))
+    finish_min = _number(root, "finish_min_height", "the task") if root.get(
+        "finish_min_height") else None  # fmt: skip
+    above_ground = (root.get("finish_min_height_ref") or "AGL").upper() != "MSL"
     min_time = root.get("aat_min_time")
     time_s = float(min_time) if min_time and min_time.replace(".", "", 1).isdigit() else None
     return check_task(
@@ -82,6 +90,8 @@ def parse_tsk(text: str) -> Task:
             tuple(points),
             task_type in AAT_TYPES or has_area,
             time_s if time_s else None,
+            finish_min_m=finish_min if finish_min else None,
+            finish_min_above_ground=above_ground,
         )
     )
 
@@ -95,8 +105,6 @@ def read_tsk(path: Path) -> Task:
 
 def read_task(path: Path) -> Task:
     """A ``.cup`` task (SeeYou) or ``.tsk`` (XCSoar); ``TaskFileError`` names any problem."""
-    from comp_prep.geo.cup import read_cup_task
-
     if not path.is_file():
         raise TaskFileError(f"{path} does not exist")
     suffix = path.suffix.lower()

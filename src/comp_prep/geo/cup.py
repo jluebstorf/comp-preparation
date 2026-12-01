@@ -16,20 +16,6 @@ import zlib
 from dataclasses import dataclass
 from pathlib import Path
 
-from comp_prep.task.model import (
-    CYLINDER,
-    FINISH,
-    LINE,
-    SECTOR,
-    START,
-    TURN,
-    Task,
-    TaskFileError,
-    TaskPoint,
-    Zone,
-    check_task,
-)
-
 MAX_FILE_BYTES = 5_000_000
 FEET_M = 0.3048
 NAUTICAL_MILE_M = 1852.0
@@ -237,157 +223,95 @@ def _waypoint(number: int, row: list[str], col: dict[str, int]) -> Waypoint:
     )
 
 
-# --- Tasks (spec 006, AC1) ----------------------------------------------------------------------
-# A SeeYou task section, after the line "-----Related Tasks-----":
-#   "Task name","Takeoff","Start","TP1",...,"Finish","Landing"
-#   Options,TaskTime=03:00:00,...
-#   ObsZone=0,Style=2,R1=5000m,A1=180,Line=1      (0 = the start, 1 = the first turnpoint, ...)
-#   Point=1,"Name","Code",IT,4225.782N,01250.934E,...   (optional: the point itself)
-# The takeoff and landing are not part of the task. Only turnpoint positions are read here:
-# nothing about landing fields (ADR-0008).
-
-_ZONE_KEY = re.compile(r"^(\w+)=(.*)$")
+# --- Task sections (spec 006, AC1) ------------------------------------------------------------
+# Raw reading only: what the task section says and where its named points are. Turning that into a
+# task (zones, roles) is ``comp_prep.task.cupfile``'s job. Nothing about landing fields (ADR-0008).
 
 
-def _zone_length_m(text: str) -> float:
-    text = text.strip()
-    if text.lower().endswith("km"):
-        return float(text[:-2]) * 1000.0
-    value = parse_length_m(text)
-    if value is None:
-        raise ValueError("empty length")
-    return value
+@dataclass(frozen=True)
+class TaskSection:
+    """The rows after "-----Related Tasks-----": task lines, ``ObsZone=``, ``Point=`` and
+    ``Options`` rows (cells as written)."""
+
+    task_rows: list[list[str]]
+    zones: dict[int, dict[str, str]]  # point number (0 = start) -> lower-case key -> value
+    points: dict[int, list[str]]  # point number -> cells after "Point=N"
+    options: dict[str, str]  # lower-case key -> value
 
 
-def _zone_from_options(options: dict[str, str], name: str) -> Zone:
-    try:
-        radius = _zone_length_m(options.get("r1", "500m"))
-        angle = float(options.get("a1", "180"))
-    except ValueError:
-        raise TaskFileError(
-            f"the observation zone of {name} cannot be read ({options}); only lines, "
-            "cylinders and sectors are understood"
-        ) from None
-    if options.get("line", "0").strip() == "1":
-        return Zone(LINE, radius)
-    if angle >= 180.0 and "r2" not in options:
-        return Zone(CYLINDER, radius)
-    return Zone(SECTOR, radius)
+_KEY_VALUE = re.compile(r"^(\w+)=(.*)$")
+_DIGITS = re.compile(r"^[0-9]+$")
 
 
 def _key_values(row: list[str]) -> dict[str, str]:
     out = {}
     for cell in row:
-        match = _ZONE_KEY.match(cell.strip())
+        match = _KEY_VALUE.match(cell.strip())
         if match:
             out[match.group(1).lower()] = match.group(2).strip()
     return out
 
 
-def _task_time_s(text: str) -> float | None:
-    parts = text.strip().split(":")
-    if not text.strip():
-        return None
-    try:
-        numbers = [int(p) for p in parts]
-    except ValueError:
-        raise TaskFileError(f"task time '{text}' is not in the form hh:mm:ss") from None
-    seconds = 0
-    for n in numbers:
-        seconds = seconds * 60 + n
-    if len(numbers) == 2:
-        seconds *= 60  # hh:mm
-    return float(seconds) if seconds > 0 else None
-
-
-def _index(text: str, cell: str) -> int:
-    if not text.strip().isdigit():
-        raise TaskFileError(f"'{cell}' in the task section has no point number")
+def _number(text: str, cell: str) -> int:
+    if not _DIGITS.match(text.strip()):
+        raise CupError(f"'{cell}' in the task section has no point number")
     return int(text)
+
+
+def task_section(text: str) -> TaskSection | None:
+    """The task section, or None if the file has none; ``CupError`` if it cannot be read."""
+    records = _records(text)
+    marker = next((i for i, (_, _, row) in enumerate(records)
+                   if row and row[0].strip().lower() == _TASKS_MARKER), None)  # fmt: skip
+    if marker is None:
+        return None
+    section = TaskSection([], {}, {}, {})
+    for _, _, row in records[marker + 1 :]:
+        if not row or all(not c.strip() for c in row):
+            continue
+        first = row[0].strip()
+        lower = first.lower()
+        if lower.startswith("obszone="):
+            values = _key_values(row)
+            section.zones[_number(values["obszone"], first)] = values
+        elif lower.startswith("point="):
+            section.points[_number(first.split("=", 1)[1], first)] = row[1:]
+        elif lower == "options":
+            section.options.update(_key_values(row[1:]))
+        elif lower.startswith(("starts=", "stl=")):
+            continue  # alternative starts / start time: not needed for the route
+        else:
+            section.task_rows.append(row)
+    return section
 
 
 _POINT_COLUMNS = ("name", "code", "country", "lat", "lon", "elev", "style")
 
 
-def parse_cup_task(text: str) -> Task:
-    """The one task in a SeeYou .cup file; ``TaskFileError`` names any problem."""
+def point_row_position(name: str, cells: list[str]) -> tuple[float, float]:
+    """Position from the cells of a ``Point=N`` row (name, code, country, lat, lon, ...)."""
+    row = [name, *cells[1:]][: len(_POINT_COLUMNS)]
+    wp = _waypoint(0, row, {c: n for n, c in enumerate(_POINT_COLUMNS)})
+    return wp.lat_deg, wp.lon_deg
+
+
+@dataclass(frozen=True)
+class NamedPositions:
+    positions: dict[str, list[tuple[float, float]]]  # every position given for a name
+    problem: str  # why the waypoint list (or some of its lines) could not be read, "" if fine
+
+
+def named_positions(text: str) -> NamedPositions:
+    """Positions of the named points above the task section (turnpoints only matter here)."""
     try:
-        records = _records(text)
+        parsed = parse_cup(text)
     except CupError as error:
-        raise TaskFileError(str(error)) from None
-    marker = next(
-        (i for i, (_, _, row) in enumerate(records) if row and row[0].strip().lower()
-         == _TASKS_MARKER),
-        None,
-    )  # fmt: skip
-    if marker is None:
-        raise TaskFileError("the file has no task section ('-----Related Tasks-----')")
-    try:
-        waypoints = {w.name: w for w in parse_cup(text).waypoints}
-    except CupError:
-        waypoints = {}
-    task_rows: list[list[str]] = []
-    zones: dict[int, dict[str, str]] = {}
-    points: dict[int, list[str]] = {}
-    options: dict[str, str] = {}
-    for _, _, row in records[marker + 1 :]:
-        if not row or all(not c.strip() for c in row):
-            continue
-        first = row[0].strip()
-        if first.lower().startswith("obszone="):
-            values = _key_values(row)
-            zones[_index(values["obszone"], first)] = values
-        elif first.lower().startswith("point="):
-            points[_index(first.split("=", 1)[1], first)] = row[1:]
-        elif first.lower() == "options":
-            options = _key_values(row[1:])
-        elif first.lower().startswith(("starts=", "stl=")):
-            continue  # alternative starts / start time: not needed for the route
-        else:
-            task_rows.append(row)
-    if not task_rows:
-        raise TaskFileError("the task section is empty: no task in the file")
-    if len(task_rows) > 1:
-        listed = ", ".join(r[0] for r in task_rows)
-        raise TaskFileError(f"the file holds {len(task_rows)} tasks ({listed}); save only the "
-                            "day's task in it")  # fmt: skip
-    row = task_rows[0]
-    names = [c.strip() for c in row[1:]]
-    if len(names) < 5:
-        raise TaskFileError(
-            f"task '{row[0]}' lists {len(names)} point(s); expected takeoff, start, at least "
-            "one turnpoint, finish and landing"
-        )
-    task_names = names[1:-1]  # without takeoff and landing
-    task_points = []
-    warnings = []
-    for i, name in enumerate(task_names):
-        role = START if i == 0 else FINISH if i == len(task_names) - 1 else TURN
-        if i in points:
-            try:
-                cells = [name, *points[i][1:]][: len(_POINT_COLUMNS)]
-                wp = _waypoint(0, cells, {c: n for n, c in enumerate(_POINT_COLUMNS)})
-                lat, lon = wp.lat_deg, wp.lon_deg
-            except ValueError as error:
-                raise TaskFileError(f"the position of {name} cannot be read: {error}") from None
-        elif name in waypoints:
-            lat, lon = waypoints[name].lat_deg, waypoints[name].lon_deg
-        else:
-            raise TaskFileError(f"turnpoint '{name}' is in the task but not in the file")
-        zone = _zone_from_options(zones.get(i, {}), name)
-        if i not in zones:
-            warnings.append(f"{name}: no observation zone in the file, assumed {zone.text()}")
-        task_points.append(TaskPoint(role, name, lat, lon, zone))
-    task_time = _task_time_s(options.get("tasktime", ""))
-    aat = task_time is not None or any(z.get("aat", "0") == "1" for z in zones.values())
-    return check_task(Task(row[0].strip(), tuple(task_points), aat, task_time, tuple(warnings)))
-
-
-def read_cup_task(path: Path) -> Task:
-    size = path.stat().st_size
-    if size > MAX_FILE_BYTES:
-        raise TaskFileError(f"{path.name} is {size} bytes; a task file is much smaller")
-    return parse_cup_task(path.read_bytes().decode("utf-8-sig", errors="replace"))
+        return NamedPositions({}, str(error))
+    positions: dict[str, list[tuple[float, float]]] = {}
+    for w in parsed.waypoints:
+        positions.setdefault(w.name, []).append((w.lat_deg, w.lon_deg))
+    problem = "; ".join(f"line {n}: {why}" for n, why in parsed.problems[:3])
+    return NamedPositions(positions, problem)
 
 
 def turnpoint_names(path: Path) -> set[str]:

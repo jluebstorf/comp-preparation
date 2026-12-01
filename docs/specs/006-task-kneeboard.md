@@ -151,11 +151,19 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
   percentile = UNSAFE. Heights themselves unchanged.
 - Agent, 2026-12-01: on the table page only each point's main line is 12 pt; details are
   smaller, so a 400 km task fits on 2-3 pages.
+- Agent, 2026-12-01 (review round 1): a "safest" option nearly the same as option 1 but with a
+  better label is shown as its own option; it is merged ("also the safest way found") only if
+  it is not safer. AC2's ranking is read as a fixed order (most flown by fast pilots, safest,
+  alternative), since AC3 needs the fast option and the safest side by side.
 - **D1 – Gaps without route data**: PO, 2026-12-01: computed (option B): the spec 004 engine
   along the straight line of the gap, labelled "computed, no flights" (ADR-0013).
 
 ## Open questions (for the PO)
-- None for step 1.
+- **Can an option be OK?** (QA review, 2026-12-01) The leg from the start line to the first
+  climb area and the final glide never have route data (no route ends at the start line or the
+  finish), so by AC5 they are always CAUTION, and no option can be OK. Asked the PO whether
+  these two legs should count as CAUTION only for their own reasons (field not checked, climb
+  top, ...), not for "no route data". Until then: as AC5 says (conservative).
 
 ## How step 1 reads the rules (built 2026-12-01)
 - **Data**: `comp-prep routes` now also writes `data/routes/network.json` (climb areas with
@@ -179,6 +187,18 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
   ones filled, rated-only ones open - names within 5 km, outlanding clusters, 20 km scale bar)
   and table pages (UNSAFE reasons in full, CAUTION parts counted; one 12 pt line per decision
   point with its details and point of no return underneath; an entry never splits over pages).
+- **Final glide and finish height** (review round 1): the final glide is at least the minimum
+  finish height + the glide from the last climb area to the finish centre (no lift) + the GPS
+  margin, rounded up. Read from an XCSoar `.tsk` (`finish_min_height`, MSL or above ground);
+  SeeYou `.cup` files carry none, so the PO gives it with `--finish-min <m MSL>` when the
+  briefing sets one. The sheet says on the final glide line which applies, or "no minimum
+  finish height in the task file".
+- **Way back** (review round 1): the commit line says "way back to X open the whole way", or a
+  point of no return follows it, or a "NO way back" line (no usable field near the climb area in
+  reach, or out of reach already at the commit height) - never nothing.
+- **Sheet words** (review round 1): every line that is not OK carries the word CAUTION or
+  UNSAFE and its reasons; computed heights say "computed" on the line and "*" in a dashed box on
+  the map (C / U for the label); the file name and header carry the date the sheet was made.
 - **Speed**: 13-23 s per past racing task on the PO's Mac (11 tasks).
 
 ## Check against the past (AC9, 2026-12-01)
@@ -205,10 +225,10 @@ commit height on routes like R104 (L'Aquila) and R75 that only 1 climb in 10 rea
 |---|---|---|
 | AC1 | `test_task_file.py` (cup and tsk tasks, zones, units, Point lines, AAT, 19 refusals), `test_task_run.py::test_turnpoint_missing_from_the_organisers_file_is_warned`, `test_bad_task_file_writes_nothing` | ✅ |
 | AC2 | `test_task_planner.py::test_option_follows_known_routes_and_reaches_the_turnpoint_on_a_route`, `test_turnpoint_off_every_route_is_flown_through_its_centre_with_no_route_data`, `test_alternative_differs_from_the_first_option_or_is_dropped`, `test_no_option_when_a_turnpoint_is_beyond_every_gap` | ✅ |
-| AC3 | `test_fast_unsafe_option_is_shown_with_the_safest_beside_it`, `test_safest_equal_to_fast_is_said_on_the_one_option` | ✅ |
+| AC3 | `test_fast_unsafe_option_is_shown_with_the_safest_beside_it`, `test_safest_equal_to_fast_is_said_on_the_one_option`, `test_options_keep_a_safer_twin`, `test_nearly_the_same_but_safer_way_is_kept_as_its_own_option` | ✅ |
 | AC4 | `test_turnpoint_off_every_route_...`, `test_gap_without_route_data_is_at_least_caution`, `test_critical_points_in_flying_order_with_final_glide` ("computed, no flights") | ✅ |
 | AC5 | `test_known_route_with_checked_field_below_the_median_top_is_ok`, `test_commit_above_the_median_climb_top_is_caution`, `test_commit_above_the_90th_percentile_climb_top_is_unsafe`, `test_too_few_tops_for_a_90th_percentile_is_said`, `test_unknown_climb_tops_are_caution`, `test_trap_is_unsafe`, `test_no_reachable_field_is_unsafe`, `test_field_not_checked_by_the_po_is_caution`, `test_route_with_few_flights_is_caution`, `test_unknown_terrain_is_caution`, `test_option_label_is_the_worst_leg`, `test_quick_label_matches_the_full_label_and_is_cached` | ✅ |
-| AC6 | `test_commit_height_on_a_known_route_is_the_safety_engine_number` (oracle 1800 m), `test_point_of_no_return_appears_when_the_start_field_goes_out_of_reach` (oracle 30 km), `test_critical_points_*`, `test_few_fields_*`, `test_routes_step2.py::test_commit_height_without_the_return_part_is_the_same_number` | ✅ |
-| AC7 | `test_task_run.py::test_command_prints_the_task_and_options_and_writes_one_pdf`; layout checked by eye on real tasks (map and table pages) | ✅ |
+| AC6 | `test_commit_height_on_a_known_route_is_the_safety_engine_number` (oracle 1800 m), `test_final_glide_height_without_a_finish_minimum_is_the_engine_number` (oracle 900 m), `test_minimum_finish_height_raises_the_final_glide` (oracle 1700 m), `test_minimum_finish_height_above_*`, `test_way_back_*`, `test_no_field_near_the_start_*`, `test_start_field_out_of_reach_*`, `test_point_of_no_return_appears_when_the_start_field_goes_out_of_reach` (oracle 30 km), `test_critical_points_*`, `test_few_fields_*`, `test_routes_step2.py::test_commit_height_without_the_return_part_is_the_same_number` | ✅ |
+| AC7 | `test_task_run.py::test_command_prints_the_task_and_options_and_writes_one_pdf` (dated name), `test_task_sheet.py` (label words, reasons, computed marks, date, disclaimer, assumptions); layout checked by eye on real tasks (map and table pages) | ✅ |
 | AC8 | `test_task_run.py` (missing / older network, changed checked list, unreadable database, missing terrain and wind, AAT refused, output folder guard); 13-23 s on real tasks | ✅ |
 | AC9 | table above (script run on the PO's Mac, not a unit test: needs the real flights) | ✅ |

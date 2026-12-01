@@ -34,12 +34,16 @@ by the PO, fewer than 5 flights, climb tops unknown, terrain unknown; else OK.
 
 from __future__ import annotations
 
+import dataclasses
 import heapq
 import itertools
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+import numpy as np
+
+from comp_prep.cards.safe_height import round_up_10
 from comp_prep.cards.settings import Settings as SafetySettings
 from comp_prep.geo.geometry import distance_m
 from comp_prep.geo.safety import CHECKED_BY_PO, SafeLandable
@@ -75,6 +79,7 @@ ABOVE_P90 = (
 P90_UNKNOWN = "too few climbs in {area} ({n}) to tell how rarely a climb gets that high"
 TERRAIN_UNKNOWN = "terrain unknown on the way to some fields (run comp-prep geo)"
 MIN_ROUTE_FLIGHTS = 5
+FINISH_HEIGHT = "finish height"
 
 
 @dataclass(frozen=True)
@@ -145,6 +150,13 @@ class Option:
     role: str
     legs: list[LegResult]
     few_fields: list[Stretch] = field(default_factory=list)
+    few_fields_km: float = 20.0
+    also_safest: bool = False  # the safest search found this same way (no safer one exists)
+    finish_note: str = ""  # how the final glide treats the minimum finish height
+
+    @property
+    def title(self) -> str:
+        return f"{self.role}; also the {SAFEST} way found" if self.also_safest else self.role
 
     @property
     def label(self) -> str:
@@ -211,6 +223,24 @@ class Planner:
         self._results: dict[tuple[str, str, str, tuple[Point, ...]], LegResult] = {}
         self._labels: dict[tuple[str, str, str, tuple[Point, ...]], str] = {}
         self._max_fast = max((r.fast_flights for r in network.routes), default=1) or 1
+        self.finish_min_m_msl, self.finish_note = self._finish_minimum()
+
+    def _finish_minimum(self) -> tuple[float | None, str]:
+        """The task's minimum finish height in m MSL, and how the final glide treats it."""
+        value = self.task.finish_min_m
+        if value is None:
+            return None, "no minimum finish height in the task file"
+        if not self.task.finish_min_above_ground:
+            return value, f"minimum finish height {value:.0f} m MSL"
+        ground = float(self.terrain.heights_m(np.array([self.finish.lat_deg]),
+                                              np.array([self.finish.lon_deg]))[0])  # fmt: skip
+        if not math.isfinite(ground):
+            return None, (f"minimum finish height {value:.0f} m above ground NOT included: "
+                          "terrain at the finish unknown")  # fmt: skip
+        return (
+            ground + value,
+            f"minimum finish height {value:.0f} m above ground = {ground + value:.0f} m MSL",
+        )
 
     # --- legs -----------------------------------------------------------------------------
     def _reached(self, path: Sequence[Point], k: int) -> tuple[int, ...]:
@@ -276,9 +306,7 @@ class Planner:
         cached = self._results.get(leg.key)
         if cached is not None:
             return cached
-        heights = route_heights(leg.path, self.fields, ratio=self.ratio, terrain=self.terrain,
-                                settings=self.safety,
-                                near_m=self.settings.near_fields_km * 1000)  # fmt: skip
+        heights = self._heights(leg, with_return=True)
         label, reasons = self._label(leg, heights)
         found = LegResult(leg, heights, label, reasons)
         self._results[leg.key] = found
@@ -292,14 +320,23 @@ class Planner:
             if full is not None:
                 cached = full.label
             else:
-                heights = route_heights(
-                    leg.path, self.fields, ratio=self.ratio, terrain=self.terrain,
-                    settings=self.safety, near_m=self.settings.near_fields_km * 1000,
-                    with_return=False,
-                )  # fmt: skip
-                cached = self._label(leg, heights)[0]
+                cached = self._label(leg, self._heights(leg, with_return=False))[0]
             self._labels[leg.key] = cached
         return cached
+
+    def _heights(self, leg: Leg, *, with_return: bool) -> RouteHeights:
+        """The safety engine's heights; on the final glide at least the minimum finish height
+        plus the glide to the finish (no lift) and the GPS margin, rounded up."""
+        heights = route_heights(leg.path, self.fields, ratio=self.ratio, terrain=self.terrain,
+                                settings=self.safety, near_m=self.settings.near_fields_km * 1000,
+                                with_return=with_return)  # fmt: skip
+        if not leg.final or self.finish_min_m_msl is None or heights.commit_m_msl is None:
+            return heights
+        needed = self.finish_min_m_msl + leg.length_m / self.ratio + self.safety.gps_margin_m
+        if needed <= heights.commit_m_msl:
+            return heights
+        return dataclasses.replace(heights, commit_m_msl=round_up_10(needed),
+                                   limited_by=FINISH_HEIGHT)  # fmt: skip
 
     def _label(self, leg: Leg, heights: RouteHeights) -> tuple[str, tuple[str, ...]]:
         unsafe: list[str] = []
@@ -375,7 +412,9 @@ class Planner:
         return km * (1.0 - self.settings.popularity_bonus * share)
 
     def _option(self, role: str, legs: list[Leg]) -> Option:
-        option = Option(role, [self.result(leg) for leg in legs])
+        option = Option(role, [self.result(leg) for leg in legs],
+                        few_fields_km=self.settings.few_fields_km,
+                        finish_note=self.finish_note)  # fmt: skip
         option.few_fields = self.few_fields(option.path)
         return option
 
@@ -413,7 +452,10 @@ class Planner:
             if twin is None:
                 kept.append(option)
             elif option.role == SAFEST:
-                twin.role = f"{twin.role}; also the {SAFEST} way found"  # AC3: no safer way
+                if LABEL_RANK[option.label] < LABEL_RANK[twin.label]:
+                    kept.append(option)  # nearly the same way, but safer: show it (AC3)
+                else:
+                    twin.also_safest = True  # AC3: no safer way was found
         return kept[: self.settings.max_options]
 
     def same(self, a: Option, b: Option) -> bool:
