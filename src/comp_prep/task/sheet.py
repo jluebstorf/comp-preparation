@@ -41,7 +41,16 @@ from comp_prep.task.critical import (
     critical_points,
 )
 from comp_prep.task.model import CYLINDER, LINE, SECTOR, Task
-from comp_prep.task.planner import CAUTION, NO_ROUTE_DATA, OK, UNSAFE, Option, where
+from comp_prep.task.placement import Label, place_labels
+from comp_prep.task.planner import (
+    CAUTION,
+    LABEL_RANK,
+    NO_ROUTE_DATA,
+    OK,
+    UNSAFE,
+    Option,
+    where,
+)
 
 A5_IN = (5.83, 8.27)
 DISCLAIMER = (
@@ -111,8 +120,8 @@ def _header(
              "known routes", fontsize=7.5, va="top", ha="right")  # fmt: skip
     if option.aat is not None:
         plan = option.aat
-        fig.text(0.04, 0.935, f"AAT: planned {plan.planned_m / 1000:.0f} km = {hm(plan.planned_s)}"
-                 f" at {plan.speed_kmh:.0f} km/h (minimum time {hm(plan.min_time_s)})",
+        fig.text(0.04, 0.935, f"AAT {plan.planned_m / 1000:.0f} km = {hm(plan.planned_s)} at "
+                 f"{plan.speed_kmh:.0f} km/h (min. time {hm(plan.min_time_s)})",
                  fontsize=7.5, weight="bold", va="top")  # fmt: skip
 
 
@@ -151,6 +160,7 @@ def _map_page(
 
     # task: legs and zones; AAT areas as the planner reads them (a symmetric sector is turned
     # from its legs), keyed by their place among the points
+    labels: list[Label] = []
     tx, ty = zip(*(xy(p.lat_deg, p.lon_deg) for p in task.points), strict=True)
     ax.plot(tx, ty, color="black", lw=0.6, ls=(0, (4, 3)), zorder=2)
     areas = {a.index + 1: a for a in areas_of(task)} if task.aat else {}
@@ -177,10 +187,20 @@ def _map_page(
             ax.add_patch(Circle((x, y), r, fill=False, color="black", lw=0.6, zorder=2))
         ax.plot(x, y, marker="^" if tp.role == "start" else "s" if tp.role == "finish" else "o",
                 ms=4, color="black", zorder=3)  # fmt: skip
-        ax.annotate(tp.name, (x, y), xytext=(4, 4), textcoords="offset points", fontsize=6,
-                    weight="bold", zorder=6,
-                    bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.7,
-                          "pad": 0.5})  # fmt: skip
+        labels.append(
+            Label(
+                x,
+                y,
+                tp.name,
+                PRIORITY_TURNPOINT,
+                {
+                    "fontsize": 6,
+                    "weight": "bold",
+                    "zorder": 6,
+                    "bbox": {"facecolor": "white", "edgecolor": "none", "alpha": 0.7, "pad": 0.5},
+                },
+            )
+        )
     # danger clusters
     for d in network.danger:
         x, y = xy(d.lat_deg, d.lon_deg)
@@ -196,8 +216,9 @@ def _map_page(
         ax.plot(x, y, marker="^", ms=4.5, mfc="#1a8f1a" if checked else "white",
                 mec="#1a8f1a", mew=0.8, zorder=4)  # fmt: skip
         if dist <= FIELD_NAMES_KM:
-            ax.annotate(f.name, (x, y), xytext=(3, -6), textcoords="offset points",
-                        fontsize=4.5, color="#0d5c0d", zorder=4)  # fmt: skip
+            labels.append(Label(x, y, f.name, PRIORITY_FIELD,
+                                {"fontsize": 4.5, "color": "#0d5c0d", "zorder": 4},
+                                droppable=True))  # fmt: skip
     # the option, leg by leg
     for result in option.legs:
         colour = LABEL_COLOUR[result.label]
@@ -205,42 +226,8 @@ def _map_page(
         ax.plot(lx, ly, color=colour, lw=2.0, ls="-" if result.leg.route else (0, (5, 2.5)),
                 zorder=5, solid_capstyle="round")  # fmt: skip
     if option.aat is not None:
-        _turn_marks(ax, option.aat, xy)
-    # numbers
-    for p in points:
-        x, y = xy(p.lat_deg, p.lon_deg)
-        colour = LABEL_COLOUR.get(p.label, "black")
-        if p.kind in (COMMIT, FINAL):
-            prefix = "FG " if p.kind == FINAL else ""
-            mark = "*" if p.computed else ""  # computed, no flights (ADR-0013)
-            word = "" if p.label == OK else f" {p.label[0]}"  # C / U: readable in grey print
-            ax.annotate(f"{prefix}{p.height_text}{mark}{word}", (x, y), xytext=(0, 7),
-                        textcoords="offset points", ha="center", fontsize=8, weight="bold",
-                        zorder=8, bbox={"facecolor": "white", "edgecolor": colour, "lw": 1.0,
-                                        "ls": "--" if p.computed else "-",
-                                        "boxstyle": "round,pad=0.2"})  # fmt: skip
-            ax.plot(x, y, marker="o", ms=3, color=colour, zorder=7)
-        elif p.kind in (NO_FIELD, NO_WAY_BACK):
-            text = "NO FIELD" if p.kind == NO_FIELD else "NO WAY BACK"
-            ax.annotate(text, (x, y), xytext=(0, 7 if p.kind == NO_FIELD else -14),
-                        textcoords="offset points",
-                        ha="center", fontsize=7.5, weight="bold", color="white", zorder=8,
-                        bbox={"facecolor": LABEL_COLOUR[UNSAFE],
-                              "boxstyle": "round,pad=0.2"})  # fmt: skip
-        elif p.kind == PNR:
-            ax.plot(x, y, marker="x", ms=6, mew=1.5, color="black", zorder=7)
-            ax.annotate("PNR", (x, y), xytext=(4, -8), textcoords="offset points", fontsize=5.5,
-                        weight="bold", zorder=7)  # fmt: skip
-        elif p.kind == TRAP:
-            ax.annotate("TRAP", (x, y), xytext=(0, -12), textcoords="offset points",
-                        ha="center", fontsize=7, weight="bold", color="white", zorder=8,
-                        bbox={"facecolor": LABEL_COLOUR[UNSAFE],
-                              "boxstyle": "round,pad=0.2"})  # fmt: skip
-        elif p.kind == FEW_FIELDS:
-            ax.annotate("few fields", (x, y), xytext=(0, -10), textcoords="offset points",
-                        ha="center", fontsize=5.5, style="italic", zorder=7,
-                        bbox={"facecolor": "white", "edgecolor": "black", "lw": 0.4,
-                              "boxstyle": "round,pad=0.15"})  # fmt: skip
+        labels.extend(_turn_marks(ax, option.aat, xy))
+    labels.extend(_point_labels(ax, points, xy))
     # scale bar (20 km) and legend line
     x0, y0 = box[2] * k + (box[3] - box[2]) * k * 0.04, box[0] + (box[1] - box[0]) * 0.03
     bar = 20_000 / M_PER_DEG
@@ -252,10 +239,11 @@ def _map_page(
     ax.set_aspect("equal")
     ax.set_xticks([])
     ax.set_yticks([])
+    place_labels(ax, labels)  # after the limits: positions are measured on the final map
     fig.text(0.04, 0.071, "Heights: m above sea level (GPS), at least, before leaving the climb "
              "area (FG = final glide; * and dashed box: computed, no flights; C = CAUTION, "
-             "U = UNSAFE).\nSolid line: known route; dashed: computed, no flights. "
-             "Green triangle: field checked by you; white: rated online only. X: outlandings.",
+             "U = UNSAFE).\nSolid: known route; dashed: computed. Green triangle: field checked "
+             "by you; white: rated online only. X: outlandings. Thin line: label off its point.",
              fontsize=4.6, va="top")  # fmt: skip
     _header(fig, task, option, n, total, "map", made_on)
     _footer(fig, assumptions)
@@ -266,9 +254,18 @@ def _map_page(
 Entry = list[tuple[str, float, str, str]]  # lines: (text, size, weight, colour)
 
 
-def _turn_marks(ax: Axes, plan: AatPlan, xy: Callable[[float, float], tuple[float, float]]
-                ) -> None:  # fmt: skip
+XY = Callable[[float, float], tuple[float, float]]
+PRIORITY_HEIGHT = 0  # placed first: a height must stay on the map
+PRIORITY_WARNING = 1
+PRIORITY_TURNPOINT = 2
+PRIORITY_TURN = 3
+PRIORITY_NOTE = 4
+PRIORITY_FIELD = 5  # dropped when there is no room (the triangle stays)
+
+
+def _turn_marks(ax: Axes, plan: AatPlan, xy: XY) -> list[Label]:
     """The planned turn in each area (star) and the nearer / farther choices (open diamonds)."""
+    labels = []
     for area in plan.areas:
         for row in area.rows:
             x, y = xy(*row.choice.point)
@@ -276,10 +273,88 @@ def _turn_marks(ax: Axes, plan: AatPlan, xy: Callable[[float, float], tuple[floa
                 ax.plot(x, y, marker="*", ms=10, color="black", mec="white", mew=0.5, zorder=7)
                 continue
             ax.plot(x, y, marker="D", ms=4.5, mfc="white", mec="black", mew=0.9, zorder=7)
-            ax.annotate(f"{row.role} {hm(row.delta_s, signed=True)}", (x, y), xytext=(4, -3),
-                        textcoords="offset points", fontsize=5, weight="bold", zorder=7,
-                        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.7,
-                              "pad": 0.3})  # fmt: skip
+            labels.append(Label(x, y, f"{row.role} {hm(row.delta_s, signed=True)}",
+                                PRIORITY_TURN, {"fontsize": 5, "weight": "bold", "zorder": 7,
+                                                "bbox": {"facecolor": "white", "edgecolor": "none",
+                                                         "alpha": 0.7, "pad": 0.3}}))  # fmt: skip
+    return labels
+
+
+def _height_line(p: CriticalPoint) -> str:
+    prefix = "FG " if p.kind == FINAL else ""
+    mark = "*" if p.computed else ""  # computed, no flights (ADR-0013)
+    word = "" if p.label == OK else f" {p.label[0]}"  # C / U: readable in grey print
+    return f"{prefix}{p.height_text}{mark}{word}"
+
+
+def height_boxes(points: Sequence[CriticalPoint]) -> list[list[CriticalPoint]]:
+    """Commit and final-glide heights grouped by place: a climb area the way leaves twice (out
+    and back) gets one box with both heights in flying order."""
+    groups: dict[tuple[str, float, float], list[CriticalPoint]] = {}
+    for p in points:
+        if p.kind in (COMMIT, FINAL):
+            key = (p.where, round(p.lat_deg, 3), round(p.lon_deg, 3))
+            groups.setdefault(key, []).append(p)
+    return list(groups.values())
+
+
+def _point_labels(ax: Axes, points: Sequence[CriticalPoint], xy: XY) -> list[Label]:
+    labels = []
+    for group in height_boxes(points):
+        worst = max(group, key=lambda p: LABEL_RANK.get(p.label, 0))
+        colour = LABEL_COLOUR.get(worst.label, "black")
+        x, y = xy(group[0].lat_deg, group[0].lon_deg)
+        ax.plot(x, y, marker="o", ms=3, color=colour, zorder=7)
+        labels.append(Label(x, y, "\n".join(_height_line(p) for p in group), PRIORITY_HEIGHT, {
+            "fontsize": 8, "weight": "bold", "zorder": 8, "multialignment": "center",
+            "bbox": {"facecolor": "white", "edgecolor": colour, "lw": 1.0,
+                     "ls": "--" if any(p.computed for p in group) else "-",
+                     "boxstyle": "round,pad=0.2"}}))  # fmt: skip
+    for p in points:
+        x, y = xy(p.lat_deg, p.lon_deg)
+        if p.kind in (NO_FIELD, NO_WAY_BACK, TRAP):
+            text = {NO_FIELD: "NO FIELD", NO_WAY_BACK: "NO WAY BACK", TRAP: "TRAP"}[p.kind]
+            labels.append(
+                Label(
+                    x,
+                    y,
+                    text,
+                    PRIORITY_WARNING,
+                    {
+                        "fontsize": 7.5,
+                        "weight": "bold",
+                        "color": "white",
+                        "zorder": 8,
+                        "bbox": {"facecolor": LABEL_COLOUR[UNSAFE], "boxstyle": "round,pad=0.2"},
+                    },
+                )
+            )
+        elif p.kind == PNR:
+            ax.plot(x, y, marker="x", ms=6, mew=1.5, color="black", zorder=7)
+            labels.append(
+                Label(x, y, "PNR", PRIORITY_NOTE, {"fontsize": 5.5, "weight": "bold", "zorder": 7})
+            )
+        elif p.kind == FEW_FIELDS:
+            labels.append(
+                Label(
+                    x,
+                    y,
+                    "few fields",
+                    PRIORITY_NOTE,
+                    {
+                        "fontsize": 5.5,
+                        "style": "italic",
+                        "zorder": 7,
+                        "bbox": {
+                            "facecolor": "white",
+                            "edgecolor": "black",
+                            "lw": 0.4,
+                            "boxstyle": "round,pad=0.15",
+                        },
+                    },
+                )
+            )
+    return labels
 
 
 def _row_height(row: TurnRow) -> str:

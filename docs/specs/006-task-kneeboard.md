@@ -213,6 +213,13 @@ comes from the spec 004 engine exactly as in step 1.
   turn spots, depth points), no ridges; **step 2b** = ridge stretches from the flights (B-047)
   as faster legs and turn choices, own small spec; never as height credit.
 
+- PO, 2026-12-01 (map too crowded on long tasks, option B of three): heights stay on the
+  map; each label takes the nearest free spot around its point (inside the map, covering no
+  other label or labelled point), most important first (heights, then warnings, turnpoint
+  names, AAT turn tags, PNR / few fields, field names); a label moved off its point gets a
+  thin line to it; a height is never dropped, a field name is left out when there is no room.
+  A climb area the way leaves twice gets one box with both heights in flying order.
+
 ## Open questions (for the PO)
 - None for step 1.
 - None for step 2a.

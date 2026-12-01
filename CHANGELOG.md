@@ -22,6 +22,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   sheet shows a nearer and a farther turn with the minutes they save or add, their commit height
   and safety label, and when to be at the planned turn. The speed never changes a height.
   Ridge stretches come later (B-047).
+- Task sheet maps: labels no longer cover each other. Each height, warning and name takes the
+  nearest free spot around its point, joined to it by a thin line when moved; a climb area the
+  route leaves twice shows one box with both heights.
 
 ### Changed
 - Routes map in Google Earth: one label per climb area lists every route from there with its

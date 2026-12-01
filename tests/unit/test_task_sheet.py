@@ -138,7 +138,7 @@ def test_aat_header_says_the_planned_distance_and_time() -> None:
     _header(fig, _aat(Zone(CYLINDER, 15000.0)), option, 1, 1, "map", "2027-08-03")
     texts = [t.get_text() for t in fig.texts]
     plt.close(fig)
-    assert "AAT: planned 90 km = 0:45 at 120 km/h (minimum time 0:30)" in texts
+    assert "AAT 90 km = 0:45 at 120 km/h (min. time 0:30)" in texts
 
 
 def test_aat_sheet_with_a_sector_area_is_written(tmp_path: Path) -> None:
@@ -200,3 +200,16 @@ def test_an_unsafe_turn_row_is_marked_unsafe_with_its_reasons() -> None:
     lines = _texts(_aat_entries(option.aat))
     assert "farther: +20 km +0:10  NO FIELD  UNSAFE" in lines
     assert any("UNSAFE: no usable field reachable: too far" in t for t in lines)
+
+
+def test_a_climb_area_left_twice_gets_one_box_with_both_heights_in_flying_order() -> None:
+    from comp_prep.task.critical import COMMIT, PNR, CriticalPoint
+    from comp_prep.task.sheet import height_boxes
+
+    def point(kind: str, along: float, height: float | None, where_: str = "T5") -> CriticalPoint:
+        return CriticalPoint(kind, along, 42.5, 13.0, where_, "leave", height, "", "OK")
+
+    points = [point(COMMIT, 10, 2280), point(PNR, 12, None), point(COMMIT, 60, 2430),
+              point(COMMIT, 30, 1900, "T6")]  # fmt: skip
+    boxes = height_boxes(points)
+    assert [[p.height_m_msl for p in box] for box in boxes] == [[2280, 2430], [1900]]
