@@ -219,6 +219,11 @@ comes from the spec 004 engine exactly as in step 1.
   names, AAT turn tags, PNR / few fields, field names); a label moved off its point gets a
   thin line to it; a height is never dropped, a field name is left out when there is no room.
   A climb area the way leaves twice gets one box with both heights in flying order.
+  Review 2026-12-01: the line is dotted black with a white edge (unlike area outlines) and ends
+  on a ring at a height's or warning's point; no line crosses a label or another line while a
+  free spot exists; spots farther than about 12 mm are used only when nothing nearer is free;
+  the two heights of one box read "1st ... / 2nd ..."; points of no return at one spot share
+  one label ("PNR x2"); the header says "AAT planned ..." and "route ... km".
 
 ## Open questions (for the PO)
 - None for step 1.

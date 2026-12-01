@@ -116,12 +116,14 @@ def _header(
         color="white", bbox={"facecolor": LABEL_COLOUR[option.label], "edgecolor": "none",
                              "boxstyle": "round,pad=0.25"},
     )  # fmt: skip
-    fig.text(0.96, 0.935, f"{option.length_m / 1000:.0f} km, {option.known_share * 100:.0f} % on "
-             "known routes", fontsize=7.5, va="top", ha="right")  # fmt: skip
+    fig.text(0.96, 0.935, f"route {option.length_m / 1000:.0f} km, "
+             f"{option.known_share * 100:.0f} % known", fontsize=7.5, va="top",
+             ha="right")  # fmt: skip
     if option.aat is not None:
         plan = option.aat
-        fig.text(0.04, 0.935, f"AAT {plan.planned_m / 1000:.0f} km = {hm(plan.planned_s)} at "
-                 f"{plan.speed_kmh:.0f} km/h (min. time {hm(plan.min_time_s)})",
+        fig.text(0.04, 0.935, f"AAT planned {plan.planned_m / 1000:.0f} km = "
+                 f"{hm(plan.planned_s)} at {plan.speed_kmh:.0f} km/h (min. time "
+                 f"{hm(plan.min_time_s)})",
                  fontsize=7.5, weight="bold", va="top")  # fmt: skip
 
 
@@ -145,10 +147,10 @@ def _map_page(
     made_on: str,
 ) -> None:
     fig = plt.figure(figsize=A5_IN)
-    ax = fig.add_axes((0.04, 0.075, 0.92, 0.845))
+    ax = fig.add_axes((0.04, 0.09, 0.92, 0.83))
     path = option.path
     everything = path + [(p.lat_deg, p.lon_deg) for p in task.points]
-    box = _extent(everything, 0.92 * A5_IN[0] / (0.845 * A5_IN[1]))
+    box = _extent(everything, 0.92 * A5_IN[0] / (0.83 * A5_IN[1]))
     lat0 = (box[0] + box[1]) / 2
     k = math.cos(math.radians(lat0))
     image = _terrain_image(terrain, box)
@@ -240,11 +242,16 @@ def _map_page(
     ax.set_xticks([])
     ax.set_yticks([])
     place_labels(ax, labels)  # after the limits: positions are measured on the final map
-    fig.text(0.04, 0.071, "Heights: m above sea level (GPS), at least, before leaving the climb "
-             "area (FG = final glide; * and dashed box: computed, no flights; C = CAUTION, "
-             "U = UNSAFE).\nSolid: known route; dashed: computed. Green triangle: field checked "
-             "by you; white: rated online only. X: outlandings. Thin line: label off its point.",
-             fontsize=4.6, va="top")  # fmt: skip
+    legend = (
+        "Heights: m MSL (GPS), at least, before leaving a climb area. FG: final glide; * and "
+        "dashed box: computed, no flights; C / U: CAUTION / UNSAFE; 1st / 2nd: flying order.\n"
+        "Thick route line: solid = known route, dashed = computed. Thin black dashed: task legs. "
+        "Dotted line (ring at the point): joins a label to its point.\nBig black X: point of no "
+        "return; small red x: past outlandings. Green triangle: field checked by you; white: "
+        "rated online only."
+    )
+    wrapped = "\n".join(line for part in legend.split("\n") for line in textwrap.wrap(part, 175))
+    fig.text(0.04, 0.086, wrapped, fontsize=4.6, va="top")
     _header(fig, task, option, n, total, "map", made_on)
     _footer(fig, assumptions)
     pdf.savefig(fig)  # type: ignore[no-untyped-call]  # matplotlib has no types here
@@ -261,6 +268,8 @@ PRIORITY_TURNPOINT = 2
 PRIORITY_TURN = 3
 PRIORITY_NOTE = 4
 PRIORITY_FIELD = 5  # dropped when there is no room (the triangle stays)
+ORDINALS = {1: "1st", 2: "2nd", 3: "3rd"}
+PNR_SAME_DEG = 2000 / M_PER_DEG  # points of no return closer than 2 km share one label
 
 
 def _turn_marks(ax: Axes, plan: AatPlan, xy: XY) -> list[Label]:
@@ -305,14 +314,30 @@ def _point_labels(ax: Axes, points: Sequence[CriticalPoint], xy: XY) -> list[Lab
         colour = LABEL_COLOUR.get(worst.label, "black")
         x, y = xy(group[0].lat_deg, group[0].lon_deg)
         ax.plot(x, y, marker="o", ms=3, color=colour, zorder=7)
-        labels.append(Label(x, y, "\n".join(_height_line(p) for p in group), PRIORITY_HEIGHT, {
+        lines = [_height_line(p) for p in group]
+        if len(lines) > 1:  # the reading rule is on the box itself (review 2026-12-01)
+            lines = [f"{ORDINALS.get(i, f'{i}th')} {line}" for i, line in enumerate(lines, 1)]
+        labels.append(Label(x, y, "\n".join(lines), PRIORITY_HEIGHT, ring=True, style={
             "fontsize": 8, "weight": "bold", "zorder": 8, "multialignment": "center",
             "bbox": {"facecolor": "white", "edgecolor": colour, "lw": 1.0,
                      "ls": "--" if any(p.computed for p in group) else "-",
                      "boxstyle": "round,pad=0.2"}}))  # fmt: skip
+    pnr_seen: dict[tuple[float, float], Label] = {}
     for p in points:
         x, y = xy(p.lat_deg, p.lon_deg)
-        if p.kind in (NO_FIELD, NO_WAY_BACK, TRAP):
+        if p.kind == PNR:
+            ax.plot(x, y, marker="x", ms=6, mew=1.5, color="black", zorder=7)
+            near = next((lab for spot, lab in pnr_seen.items()
+                         if math.hypot(spot[0] - x, spot[1] - y) < PNR_SAME_DEG), None)  # fmt: skip
+            if near is not None:  # two points of no return at one spot: one label (review)
+                count = int(near.text.split("x")[-1]) + 1 if "x" in near.text else 2
+                near.text = f"PNR x{count}"
+                continue
+            label = Label(x, y, "PNR", PRIORITY_NOTE,
+                          {"fontsize": 5.5, "weight": "bold", "zorder": 7})  # fmt: skip
+            pnr_seen[(x, y)] = label
+            labels.append(label)
+        elif p.kind in (NO_FIELD, NO_WAY_BACK, TRAP):
             text = {NO_FIELD: "NO FIELD", NO_WAY_BACK: "NO WAY BACK", TRAP: "TRAP"}[p.kind]
             labels.append(
                 Label(
@@ -327,12 +352,8 @@ def _point_labels(ax: Axes, points: Sequence[CriticalPoint], xy: XY) -> list[Lab
                         "zorder": 8,
                         "bbox": {"facecolor": LABEL_COLOUR[UNSAFE], "boxstyle": "round,pad=0.2"},
                     },
+                    ring=True,
                 )
-            )
-        elif p.kind == PNR:
-            ax.plot(x, y, marker="x", ms=6, mew=1.5, color="black", zorder=7)
-            labels.append(
-                Label(x, y, "PNR", PRIORITY_NOTE, {"fontsize": 5.5, "weight": "bold", "zorder": 7})
             )
         elif p.kind == FEW_FIELDS:
             labels.append(

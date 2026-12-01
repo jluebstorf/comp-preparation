@@ -81,3 +81,51 @@ def test_label_size_follows_the_font(fontsize: int) -> None:
     (placed,) = place_labels(ax, [Label(5, 5, "2470 m", 0, {"fontsize": fontsize, **BOX})])
     assert placed.box.height == pytest.approx(fontsize * 100 / 72 * 1.9, rel=0.35)
     plt.close("all")
+
+
+def test_no_leader_line_crosses_another_label_or_line() -> None:
+    from comp_prep.task.placement import _nearest_on_box, _segment_hits_box, _segments_cross
+
+    ax = _axes()
+    # a crowded stretch of route: 12 climb areas along a line, each closer than a label width
+    labels = [Label(2 + 0.5 * i, 2 + 0.5 * i, f"{2000 + 10 * i} m", 0, {"fontsize": 8, **BOX})
+              for i in range(12)]  # fmt: skip
+    placed = place_labels(ax, labels)
+    segments = []
+    for p in placed:
+        if p.leader:
+            anchor = tuple(ax.transData.transform((p.label.x, p.label.y)))
+            segments.append((p, (anchor, _nearest_on_box(p.box, anchor))))
+    assert segments
+    for p, seg in segments:
+        assert not any(_segment_hits_box(*seg, q.box) for q in placed if q is not p)
+        assert not any(_segments_cross(*seg, *other) for q, other in segments if q is not p)
+    plt.close("all")
+
+
+def test_a_moved_label_gets_a_dotted_line_and_a_ring_at_its_point() -> None:
+    ax = _axes()
+    labels = [Label(5, 5, f"{2000 + 10 * i} m", 0, {"fontsize": 8, **BOX}, ring=True)
+              for i in range(5)]  # fmt: skip
+    labels.append(Label(5, 5, "PNR", 4, {"fontsize": 6}))  # a note: line, but no ring
+    placed = place_labels(ax, labels)
+    moved = [p for p in placed if p.leader]
+    assert moved
+    arrows = [t.arrow_patch for t in ax.texts if isinstance(t, Annotation) and t.arrow_patch]
+    assert all(a.get_linestyle() != "-" for a in arrows)  # dotted, not like an area outline
+    rings = [line for line in ax.lines
+             if line.get_marker() == "o" and line.get_markerfacecolor() == "none"]  # fmt: skip
+    assert len(rings) == sum(p.label.ring for p in moved)
+    plt.close("all")
+
+
+def test_segment_helpers() -> None:
+    from matplotlib.transforms import Bbox
+
+    from comp_prep.task.placement import _segment_hits_box, _segments_cross
+
+    box = Bbox.from_extents(0, 0, 10, 10)
+    assert _segment_hits_box((-5, 5), (15, 5), box)
+    assert not _segment_hits_box((-5, 15), (15, 15), box)
+    assert _segments_cross((0, 0), (10, 10), (0, 10), (10, 0))
+    assert not _segments_cross((0, 0), (10, 0), (0, 5), (10, 5))

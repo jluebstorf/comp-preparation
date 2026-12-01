@@ -138,7 +138,7 @@ def test_aat_header_says_the_planned_distance_and_time() -> None:
     _header(fig, _aat(Zone(CYLINDER, 15000.0)), option, 1, 1, "map", "2027-08-03")
     texts = [t.get_text() for t in fig.texts]
     plt.close(fig)
-    assert "AAT 90 km = 0:45 at 120 km/h (min. time 0:30)" in texts
+    assert "AAT planned 90 km = 0:45 at 120 km/h (min. time 0:30)" in texts
 
 
 def test_aat_sheet_with_a_sector_area_is_written(tmp_path: Path) -> None:
@@ -213,3 +213,56 @@ def test_a_climb_area_left_twice_gets_one_box_with_both_heights_in_flying_order(
               point(COMMIT, 30, 1900, "T6")]  # fmt: skip
     boxes = height_boxes(points)
     assert [[p.height_m_msl for p in box] for box in boxes] == [[2280, 2430], [1900]]
+
+
+def test_heights_reach_the_map_as_never_dropped_boxes_with_their_marks() -> None:
+    from comp_prep.task.critical import COMMIT, FEW_FIELDS, NO_FIELD, PNR, TRAP, CriticalPoint
+    from comp_prep.task.sheet import (
+        LABEL_COLOUR,
+        PRIORITY_FIELD,
+        PRIORITY_HEIGHT,
+        PRIORITY_NOTE,
+        PRIORITY_TURN,
+        PRIORITY_TURNPOINT,
+        PRIORITY_WARNING,
+        _point_labels,
+    )
+
+    def point(kind: str, along: float, height: float | None, label: str = "OK",
+              computed: bool = False) -> CriticalPoint:  # fmt: skip
+        return CriticalPoint(kind, along, 42.5, 13.0, "T5", "leave", height, "", label,
+                             computed=computed)  # fmt: skip
+
+    points = [point(COMMIT, 10, 2280, "CAUTION", computed=True), point(PNR, 12, None),
+              point(COMMIT, 60, 2430), point(NO_FIELD, 70, None, "UNSAFE"),
+              point(TRAP, 80, None), point(FEW_FIELDS, 90, None)]  # fmt: skip
+    fig = plt.figure()
+    labels = _point_labels(fig.add_subplot(), points, lambda lat, lon: (lon, lat))
+    plt.close(fig)
+
+    heights = [lab for lab in labels if lab.priority == PRIORITY_HEIGHT]
+    assert len(heights) == 1  # one box for the climb area left twice
+    box = heights[0]
+    assert box.text == "1st 2280 m* C\n2nd 2430 m"  # flying order, each with its own marks
+    assert not box.droppable
+    assert box.style["bbox"]["ls"] == "--"  # one height is computed: dashed frame
+    assert box.style["bbox"]["edgecolor"] == LABEL_COLOUR["CAUTION"]  # the worse label
+    assert {lab.text for lab in labels if lab.priority == PRIORITY_WARNING} == {"NO FIELD", "TRAP"}
+    assert all(not lab.droppable for lab in labels)  # only field names may be dropped
+    # the PO's order: heights, warnings, turnpoint names, AAT turn tags, notes, field names
+    assert (PRIORITY_HEIGHT < PRIORITY_WARNING < PRIORITY_TURNPOINT < PRIORITY_TURN
+            < PRIORITY_NOTE < PRIORITY_FIELD)  # fmt: skip
+
+
+def test_two_points_of_no_return_at_one_spot_share_one_label() -> None:
+    from comp_prep.task.critical import PNR, CriticalPoint
+    from comp_prep.task.sheet import _point_labels
+
+    def pnr(along: float, lon: float) -> CriticalPoint:
+        return CriticalPoint(PNR, along, 42.5, lon, "x", "point of no return", None, "", "OK")
+
+    fig = plt.figure()
+    labels = _point_labels(fig.add_subplot(), [pnr(10, 13.0), pnr(50, 13.001), pnr(90, 13.5)],
+                           lambda lat, lon: (lon, lat))  # fmt: skip
+    plt.close(fig)
+    assert sorted(lab.text for lab in labels) == ["PNR", "PNR x2"]
