@@ -37,7 +37,7 @@ from comp_prep.task.critical import (
     critical_points,
 )
 from comp_prep.task.model import CYLINDER, LINE, Task
-from comp_prep.task.planner import CAUTION, OK, UNSAFE, Option
+from comp_prep.task.planner import CAUTION, NO_ROUTE_DATA, OK, UNSAFE, Option, where
 
 A5_IN = (5.83, 8.27)
 DISCLAIMER = (
@@ -224,6 +224,70 @@ def _map_page(
     plt.close(fig)
 
 
+Entry = list[tuple[str, float, str, str]]  # lines: (text, size, weight, colour)
+
+
+def _summary(option: Option) -> Entry:
+    """UNSAFE reasons in full; the CAUTION ones counted (each is marked on its own line too)."""
+    if option.label == OK:
+        return [("OK: every part has route data, a checked field and a reachable commit height.",
+                 DETAIL_PT, "normal", "black"), ("", 6, "normal", "black")]  # fmt: skip
+    entry: Entry = [(f"{option.label} because:", 10, "bold", LABEL_COLOUR[option.label])]
+    unsafe = [r for r in option.legs if r.label == UNSAFE]
+    seen: set[str] = set()
+    for result in unsafe:
+        for reason in result.reasons:
+            line = f"- {where(result.leg)}: {reason}"
+            if line in seen or reason.startswith(NO_ROUTE_DATA):
+                continue
+            seen.add(line)
+            entry.extend((t, DETAIL_PT, "normal", "black") for t in textwrap.wrap(line, 80))
+    gaps = sum(r.leg.route is None for r in option.legs)
+    others = [r for r in option.legs if r.label == CAUTION]
+    if gaps:
+        entry.append((f"- {gaps} part(s) without route data: heights computed, no flights "
+                      "(dashed on the map)", DETAIL_PT, "normal", "black"))  # fmt: skip
+    if others:
+        entry.append((f"- {len(others)} part(s) CAUTION: see the orange lines below",
+                      DETAIL_PT, "normal", "black"))  # fmt: skip
+    entry.append(("", 6, "normal", "black"))
+    return entry
+
+
+def _entries(points: list[CriticalPoint]) -> list[Entry]:
+    """One entry per decision point; a point of no return joins the line it belongs to."""
+    entries: list[Entry] = []
+    last_commit: Entry | None = None
+    for p in points:
+        colour = LABEL_COLOUR.get(p.label, "black") if p.label != OK else "black"
+        if p.kind == PNR and last_commit is not None:
+            last_commit.insert(-1, (f"    then {p.what} {p.where}", DETAIL_PT, "normal",
+                                    "#333333"))  # fmt: skip
+            continue
+        if p.kind in (COMMIT, FINAL):
+            arrow = "final glide" if p.kind == FINAL else f"-> {p.target}"
+            main = f"km {p.along_km:.0f}  {p.where} {arrow}:  min {p.height_text}"
+        elif p.kind == NO_FIELD:
+            main = f"km {p.along_km:.0f}  {p.where} -> {p.target}:  NO FIELD"
+        elif p.kind == FEW_FIELDS:
+            main = f"{p.where}  few fields"
+        elif p.kind == TRAP:
+            main = f"km {p.along_km:.0f}  TRAP after {p.where}"
+        else:
+            main = f"km {p.along_km:.0f}  {p.what}"
+        entry: Entry = [
+            (line if i == 0 else "    " + line, MAIN_PT, "bold", colour)
+            for i, line in enumerate(textwrap.wrap(main, 46))
+        ]
+        entry.extend(("    " + line, DETAIL_PT, "normal", "#333333")
+                     for line in textwrap.wrap(p.note, 86))  # fmt: skip
+        entry.append(("", 4, "normal", "black"))
+        entries.append(entry)
+        if p.kind in (COMMIT, FINAL, NO_FIELD):
+            last_commit = entry
+    return entries
+
+
 def _table_pages(
     pdf: PdfPages,
     task: Task,
@@ -233,36 +297,15 @@ def _table_pages(
     points: list[CriticalPoint],
     assumptions: str,
 ) -> None:
-    blocks: list[tuple[str, float, str, str]] = []  # (text, size, weight, colour)
-    if option.label != OK:
-        blocks.append((f"{option.label} because:", 10, "bold", LABEL_COLOUR[option.label]))
-        seen = set()
-        for place, reason in option.reasons:
-            if (place, reason) in seen:
-                continue
-            seen.add((place, reason))
-            for line in textwrap.wrap(f"- {place}: {reason}", 70):
-                blocks.append((line, DETAIL_PT, "normal", "black"))
-        blocks.append(("", 6, "normal", "black"))
-    for p in points:
-        main = f"km {p.along_km:.0f}  {p.where}: {p.what}"
-        if p.height_text:
-            main += f" {p.height_text}"
-        colour = LABEL_COLOUR.get(p.label, "black") if p.label != OK else "black"
-        for i, line in enumerate(textwrap.wrap(main, 48)):
-            blocks.append((line if i == 0 else "    " + line, MAIN_PT, "bold", colour))
-        for line in textwrap.wrap(p.note, 88):
-            blocks.append(("    " + line, DETAIL_PT, "normal", "#333333"))
-        blocks.append(("", 4, "normal", "black"))
-    pages: list[list[tuple[str, float, str, str]]] = [[]]
+    pages: list[Entry] = [[]]
     used = 0.0
     room = 0.80 * A5_IN[1] * 72  # points of height for the table
-    for block in blocks:
-        height = block[1] * 1.3
-        if used + height > room and pages[-1]:
+    for entry in [_summary(option), *_entries(points)]:
+        height = sum(size * 1.3 for _, size, _, _ in entry)
+        if used + height > room and pages[-1]:  # an entry is never split over two pages
             pages.append([])
             used = 0.0
-        pages[-1].append(block)
+        pages[-1].extend(entry)
         used += height
     for i, page in enumerate(pages, 1):
         fig = plt.figure(figsize=A5_IN)

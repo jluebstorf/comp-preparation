@@ -4,7 +4,7 @@
   calculates at least one good route, maybe 2 or more and then shows the critical parts of the
   task, like which heights where"); takes over B-019 (task briefing sheet) and the route part of
   B-030 (pre-flight planner)
-- **Status**: Confirmed by the PO (2026-12-01)
+- **Status**: Confirmed by the PO (2026-12-01); step 1 built 2026-12-01
 - **Size**: XL, built in steps, each one useful on its own:
   - **Step 1 – racing tasks**: task file in, route options, critical points, safety labels,
     printable and phone-readable PDF.
@@ -157,6 +157,58 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
 ## Open questions (for the PO)
 - None for step 1.
 
+## How step 1 reads the rules (built 2026-12-01)
+- **Data**: `comp-prep routes` now also writes `data/routes/network.json` (climb areas with
+  median and 90th percentile climb tops, routes with their typical paths, flights and fast
+  pilots' heights, danger clusters; no names). `comp-prep task` recalculates every commit height
+  from the fields usable *now*, so a field un-checked after `comp-prep routes` is never used.
+- **Search**: nodes are the start, the climb areas and the finish; legs are known routes, gaps
+  between areas up to 50 km apart (straight, "computed, no flights"), and turns through a
+  turnpoint. A known route counts as reaching a cylinder turnpoint when its typical path enters
+  the cylinder; other zone shapes are always flown through the turnpoint itself (longer, so
+  conservative). After the last turnpoint, routes and gaps lead home; the leg into the finish is
+  the final glide.
+- **Options**: (1) most flown by fast pilots: shortest way, known routes up to 30 % cheaper by
+  their share of fast flights, gaps 50 % dearer, safety ignored; (2) safest: UNSAFE legs 5x,
+  CAUTION legs 1.3x dearer, every leg looked at is labelled from its commit height; (3)
+  alternative: as (1) with (1)'s legs 50 % dearer. Options overlapping by more than 80 % (within
+  3 km) count as one; when the safest equals option 1, option 1 says "also the safest way found"
+  (no safer way exists with the known routes and checked fields).
+- **Sheet**: per option an A5 map page (shaded terrain, task, route coloured by label, dashed
+  where computed, commit heights in boxes, points of no return, fields within 15 km - checked
+  ones filled, rated-only ones open - names within 5 km, outlanding clusters, 20 km scale bar)
+  and table pages (UNSAFE reasons in full, CAUTION parts counted; one 12 pt line per decision
+  point with its details and point of no return underneath; an entry never splits over pages).
+- **Speed**: 13-23 s per past racing task on the PO's Mac (11 tasks).
+
+## Check against the past (AC9, 2026-12-01)
+Five past racing tasks of the corsa class (the 15 m pilots), turnpoints and zones from the
+catalogue. "Near" = within 5 km.
+
+| Task | Fast pilots | Option 1 (label, km, on known routes) | Option 1 near a fast pilot | Fast pilots' tracks near option 1 (median) |
+|---|---|---|---|---|
+| 2025-08-11 T7 | 2 | UNSAFE, 502 km, 65 % | 91 % | 84 % |
+| 2026-08-09 T5 | 8 | UNSAFE, 449 km, 41 % | 98 % | 74 % |
+| 2026-08-13 T8 | 7 | CAUTION, 451 km, 63 % | 98 % | 76 % |
+| 2026-08-19 T2 | 5 | UNSAFE, 354 km, 43 % | 77 % | 57 % |
+| 2026-08-22 T4 | 4 | UNSAFE, 390 km, 65 % | 92 % | 70 % |
+
+Reading: option 1 runs where the fast pilots actually flew (77-98 % of it), and covers most of
+their tracks (57-84 %). Most options are UNSAFE because of one or two legs: a turnpoint far
+from any field checked by the PO (no usable field reachable from below 4,000 m), or a high
+commit height on routes like R104 (L'Aquila) and R75 that only 1 climb in 10 reaches. On
+2026-08-19 a CAUTION "safest" option exists (392 km instead of 354 km). More checked fields
+(B-034) turn many of these UNSAFE legs into CAUTION or OK directly.
+
 ## Test mapping (filled in after build)
 | AC | Test(s) | Status |
 |---|---|---|
+| AC1 | `test_task_file.py` (cup and tsk tasks, zones, units, Point lines, AAT, 19 refusals), `test_task_run.py::test_turnpoint_missing_from_the_organisers_file_is_warned`, `test_bad_task_file_writes_nothing` | ✅ |
+| AC2 | `test_task_planner.py::test_option_follows_known_routes_and_reaches_the_turnpoint_on_a_route`, `test_turnpoint_off_every_route_is_flown_through_its_centre_with_no_route_data`, `test_alternative_differs_from_the_first_option_or_is_dropped`, `test_no_option_when_a_turnpoint_is_beyond_every_gap` | ✅ |
+| AC3 | `test_fast_unsafe_option_is_shown_with_the_safest_beside_it`, `test_safest_equal_to_fast_is_said_on_the_one_option` | ✅ |
+| AC4 | `test_turnpoint_off_every_route_...`, `test_gap_without_route_data_is_at_least_caution`, `test_critical_points_in_flying_order_with_final_glide` ("computed, no flights") | ✅ |
+| AC5 | `test_known_route_with_checked_field_below_the_median_top_is_ok`, `test_commit_above_the_median_climb_top_is_caution`, `test_commit_above_the_90th_percentile_climb_top_is_unsafe`, `test_too_few_tops_for_a_90th_percentile_is_said`, `test_unknown_climb_tops_are_caution`, `test_trap_is_unsafe`, `test_no_reachable_field_is_unsafe`, `test_field_not_checked_by_the_po_is_caution`, `test_route_with_few_flights_is_caution`, `test_unknown_terrain_is_caution`, `test_option_label_is_the_worst_leg`, `test_quick_label_matches_the_full_label_and_is_cached` | ✅ |
+| AC6 | `test_commit_height_on_a_known_route_is_the_safety_engine_number` (oracle 1800 m), `test_point_of_no_return_appears_when_the_start_field_goes_out_of_reach` (oracle 30 km), `test_critical_points_*`, `test_few_fields_*`, `test_routes_step2.py::test_commit_height_without_the_return_part_is_the_same_number` | ✅ |
+| AC7 | `test_task_run.py::test_command_prints_the_task_and_options_and_writes_one_pdf`; layout checked by eye on real tasks (map and table pages) | ✅ |
+| AC8 | `test_task_run.py` (missing / older network, changed checked list, unreadable database, missing terrain and wind, AAT refused, output folder guard); 13-23 s on real tasks | ✅ |
+| AC9 | table above (script run on the PO's Mac, not a unit test: needs the real flights) | ✅ |
