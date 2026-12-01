@@ -128,6 +128,8 @@ def _add_task_parser(commands: argparse._SubParsersAction[argparse.ArgumentParse
     task.add_argument("--assumptions", type=Path, default=SECTIONS_DIR / "assumptions.toml")
     task.add_argument("--checked", type=Path, default=CHECKED_LIST)
     task.add_argument("--inbox", type=Path, default=DATA_DIR / "inbox")
+    task.add_argument("--finish-min", type=float, metavar="M_MSL",
+                      help="minimum finish height from the briefing (m MSL)")  # fmt: skip
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -344,6 +346,7 @@ def run_task_command(args: argparse.Namespace) -> int:
         terrain_dir=DATA_DIR / "terrain",
         organisers_cup=organisers_cup(args.inbox),
         out=args.out,
+        finish_min_m_msl=args.finish_min,
     )
 
 

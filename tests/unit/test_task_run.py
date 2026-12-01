@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -98,12 +99,14 @@ def _setup(tmp_path: Path) -> dict[str, Path]:
             "terrain": terrain_dir, "out": tmp_path / "out"}  # fmt: skip
 
 
-def _run(paths: dict[str, Path], task: Path, cup: Path | None = None) -> int:
+def _run(paths: dict[str, Path], task: Path, cup: Path | None = None,
+         finish_min: float | None = None) -> int:  # fmt: skip
     return run_task(
         task_file=task, network_path=paths["network"], flights_db=paths["flights"],
         geo_db=paths["geo"], checked_path=paths["checked"],
         safety_settings_path=ROOT / "sections" / "assumptions.toml",
         terrain_dir=paths["terrain"], organisers_cup=cup, out=paths["out"],
+        finish_min_m_msl=finish_min, today=date(2027, 8, 3),
     )  # fmt: skip
 
 
@@ -121,7 +124,7 @@ def test_command_prints_the_task_and_options_and_writes_one_pdf(
     assert "start  S: line 10 km" in printed and "turn   TP: cylinder 3 km" in printed
     assert "Option 1 (most flown by fast pilots" in printed
     assert "T1: leave for T2: at least" in printed
-    pdf = paths["out"] / "Synthetic_day.pdf"
+    pdf = paths["out"] / "2027-08-03-Synthetic_day.pdf"  # dated: a new day never overwrites
     data = pdf.read_bytes()
     assert (
         data.startswith(b"%PDF") and data.count(b"/Type /Page\n") + data.count(b"/Type /Page ") >= 2
@@ -245,3 +248,33 @@ def test_organisers_cup_not_found_is_a_note(
 def test_sheet_file_name_is_safe() -> None:
     assert safe_name("2026-08-19 corsa/T2") == "2026-08-19_corsa_T2"
     assert safe_name("///") == "task"
+
+
+def test_minimum_finish_height_from_the_briefing_is_used(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _setup(tmp_path)
+    assert _run(paths, _task_file(tmp_path / "day.cup"), finish_min=1500.0) == 0
+    printed = capsys.readouterr().out
+    assert "minimum finish height: 1500 m MSL" in printed
+    assert "set by the minimum finish height" in printed
+
+
+def test_impossible_finish_height_from_the_briefing_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _setup(tmp_path)
+    assert _run(paths, _task_file(tmp_path / "day.cup"), finish_min=-5.0) == 2
+    assert "minimum finish height -5 m is impossible" in capsys.readouterr().out
+
+
+def test_every_warning_is_printed_before_the_exit_code(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _setup(tmp_path)
+    for tif in paths["terrain"].glob("*E013*"):
+        tif.unlink()
+    paths["flights"].unlink()
+    assert _run(paths, _task_file(tmp_path / "day.cup")) == 1
+    printed = capsys.readouterr().out
+    assert "terrain tile(s) missing" in printed and "headwind is only the minimum" in printed

@@ -28,7 +28,7 @@ from comp_prep.routes.routeview import MIN_OBSERVED_FLIGHTS, NO_FIELD_TRAP, Rout
 FORMAT = "comp-prep network 2"
 P90_MIN_TOPS = 10  # fewer known tops: no 90th percentile (one climb in ten needs ten climbs)
 MAX_FILE_BYTES = 50_000_000
-POSITION_DECIMALS = 4  # about 10 m: plenty for a map, no exact landing spots
+POSITION_DECIMALS = 4  # about 10 m: plenty for a map (cluster centres only; file stays in data/)
 
 
 class NetworkFileError(ValueError):
@@ -154,7 +154,7 @@ def write_network(
         ],
     }
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    tmp.write_text(json.dumps(data, indent=1, allow_nan=False), encoding="utf-8")
     os.replace(tmp, path)
 
 
@@ -163,6 +163,8 @@ def _float_or_none(value: object) -> float | None:
         return None
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise TypeError(f"expected a number, got {value!r}")
+    if not math.isfinite(value):
+        raise ValueError(f"expected a finite number, got {value!r}")
     return float(value)
 
 
@@ -173,7 +175,7 @@ def read_network(path: Path) -> Network:
         raise NetworkFileError(f"{path} is larger than expected; run comp-prep routes again")
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if data.get("format") != FORMAT:
+        if not isinstance(data, dict) or data.get("format") != FORMAT:
             raise NetworkFileError(f"{path} is from another version; run comp-prep routes again")
         areas = {
             a["name"]: NetArea(

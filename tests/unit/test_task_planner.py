@@ -27,12 +27,22 @@ from comp_prep.routes.network_file import (
     NetworkFileError,
     read_network,
 )
-from comp_prep.task.critical import COMMIT, FEW_FIELDS, FINAL, PNR, TRAP, critical_points
+from comp_prep.task.critical import (
+    COMMIT,
+    FEW_FIELDS,
+    FINAL,
+    NO_WAY_BACK,
+    PNR,
+    TRAP,
+    CriticalPoint,
+    critical_points,
+)
 from comp_prep.task.model import CYLINDER, FINISH, LINE, START, TURN, Task, TaskPoint, Zone
 from comp_prep.task.planner import (
     ALTERNATIVE,
     CAUTION,
     FAST,
+    LABEL_RANK,
     NO_ROUTE_DATA,
     OK,
     SAFEST,
@@ -184,7 +194,7 @@ def test_fast_unsafe_option_is_shown_with_the_safest_beside_it() -> None:
 
     options = planner.options()
 
-    by_role = {o.role.split(";")[0]: o for o in options}
+    by_role = {o.role: o for o in options}
     assert by_role[FAST].label == UNSAFE
     assert any("trap" in reason for _, reason in by_role[FAST].reasons)
     assert by_role[SAFEST].label != UNSAFE
@@ -195,7 +205,8 @@ def test_fast_unsafe_option_is_shown_with_the_safest_beside_it() -> None:
 def test_safest_equal_to_fast_is_said_on_the_one_option() -> None:
     planner = _planner(_task(_east(60)), _line_network(), FIELDS)
     options = planner.options()
-    assert options[0].role == f"{FAST}; also the {SAFEST} way found"
+    assert options[0].also_safest
+    assert options[0].title == f"{FAST}; also the {SAFEST} way found"
     assert all(o.role != SAFEST for o in options)
 
 
@@ -452,3 +463,135 @@ def test_quick_label_matches_the_full_label_and_is_cached() -> None:
     assert planner.label(gap) == planner.result(gap).label == CAUTION
     full_first = _leg(_route("R9", A, B))
     assert planner.result(full_first).label == planner.label(full_first) == OK
+
+
+# --- review round 1 fixes -------------------------------------------------------------------------
+
+
+def test_nearly_the_same_but_safer_way_is_kept_as_its_own_option() -> None:
+    planner = _planner(_task(_east(60)), _line_network(), FIELDS)
+    ok = planner.result(_leg(_route("R1", A, B)))
+    trap = planner.result(_leg(_route("R8", A, B, reasons=("3 of 10 pilots landed out",))))
+    fast = Option(FAST, [trap])
+    safest = Option(SAFEST, [ok])
+    assert planner.same(fast, safest)  # same path, different labels
+
+    kept: list[Option] = []
+    for option in (fast, safest):  # the same rule as Planner.options
+        twin = next((o for o in kept if planner.same(option, o)), None)
+        if twin is None or (option.role == SAFEST and LABEL_RANK[option.label] <
+                            LABEL_RANK[twin.label]):  # fmt: skip
+            kept.append(option)
+    assert [o.role for o in kept] == [FAST, SAFEST]
+
+
+def test_options_keep_a_safer_twin() -> None:
+    """End to end: the fast way has a trap on R1; the safest way avoids it by a short detour
+    through T4 (2 km off the line), so both paths overlap by more than 80 %."""
+    d = _area("T4", _east(16, north_km=2))
+    routes = [
+        _route("R1", A, B, fast=10, reasons=("4 of 10 pilots landed out",)),
+        _route("R2", B, C, fast=10), _route("R3", C, B, fast=10), _route("R4", B, A, fast=10),
+        _route("R5", A, d, fast=1), _route("R6", d, B, fast=1),
+    ]  # fmt: skip
+    network = Network({a.name: a for a in (A, B, C, d)}, routes, [])
+    planner = _planner(_task(_east(60)), network, [*FIELDS, _field("FD", _east(16, 2))],
+                       max_gap_km=10.0)  # fmt: skip
+
+    options = planner.options()
+
+    labels = {o.role: o.label for o in options}
+    assert labels[FAST] == UNSAFE
+    assert SAFEST in labels and labels[SAFEST] != UNSAFE
+    assert not any(o.also_safest for o in options)
+
+
+def _final_leg(planner: Planner) -> Leg:
+    start = Node("area", A.name, A.lat_deg, A.lon_deg)
+    return Leg(start, planner.finish, (start.point, planner.finish.point), None, (), final=True)
+
+
+def test_final_glide_height_without_a_finish_minimum_is_the_engine_number() -> None:
+    planner = _planner(_task(_east(60)), _line_network(), FIELDS)
+    result = planner.result(_final_leg(planner))
+    # Hand-checked: 5 km from T1 to the finish field FS at 400 m:
+    # 400 + 300 + 5000 / 30 + 30 = 896.7 m, rounded up to 900 m.
+    assert result.heights.commit_m_msl == pytest.approx(900.0)
+    assert planner.finish_note == "no minimum finish height in the task file"
+
+
+def test_minimum_finish_height_raises_the_final_glide() -> None:
+    task = dataclasses.replace(_task(_east(60)), finish_min_m=1500.0)
+    planner = _planner(task, _line_network(), FIELDS)
+    result = planner.result(_final_leg(planner))
+    # Hand-checked: 1500 + 5000 / 30 + 30 = 1696.7 m, rounded up to 1700 m.
+    assert result.heights.commit_m_msl == pytest.approx(1700.0)
+    assert result.heights.limited_by == "finish height"
+    assert planner.label(_final_leg(planner)) == result.label
+    points = critical_points(Option(FAST, [result], finish_note=planner.finish_note))
+    final = next(p for p in points if p.kind == FINAL)
+    assert "set by the minimum finish height" in final.note
+    assert "minimum finish height 1500 m MSL" in final.note
+
+
+def test_minimum_finish_height_above_ground_uses_the_terrain_at_the_finish() -> None:
+    task = dataclasses.replace(_task(_east(60)), finish_min_m=1000.0,
+                               finish_min_above_ground=True)  # fmt: skip
+    planner = _planner(task, _line_network(), FIELDS)
+    assert planner.finish_min_m_msl == pytest.approx(1400.0)  # 400 m ground + 1000 m
+    assert "1000 m above ground = 1400 m MSL" in planner.finish_note
+
+
+def test_minimum_finish_height_above_unknown_ground_is_said_not_guessed() -> None:
+    class Unknown(Flat):
+        def heights_m(
+            self, lats: np.ndarray, lons: np.ndarray, *, highest_corner: bool = False
+        ) -> np.ndarray:
+            return np.full(np.shape(lats), np.nan)
+
+    task = dataclasses.replace(_task(_east(60)), finish_min_m=1000.0,
+                               finish_min_above_ground=True)  # fmt: skip
+    planner = Planner(task, _line_network(), FIELDS, ratio=RATIO, terrain=Unknown(),  # type: ignore[arg-type]
+                      safety=SAFETY)  # fmt: skip
+    assert planner.finish_min_m_msl is None
+    assert "NOT included: terrain at the finish unknown" in planner.finish_note
+
+
+def test_way_back_open_the_whole_way_is_said_on_the_commit_line() -> None:
+    planner = _planner(_task(_east(60)), _line_network(), [FIELDS[1]])  # only FB, at the end
+    points = critical_points(Option(FAST, [planner.result(_leg(_route("R1", A, B)))]))
+    commit = next(p for p in points if p.kind == COMMIT)
+    assert "way back to FB open the whole way" in commit.note
+    assert not [p for p in points if p.kind in (PNR, NO_WAY_BACK)]
+
+
+def _with_heights(**changes: object) -> list[CriticalPoint]:
+    planner = _planner(_task(_east(60)), _line_network(), FIELDS)
+    base = planner.result(_leg(_route("R1", A, B)))
+    heights = dataclasses.replace(base.heights, **changes)  # type: ignore[arg-type]
+    return critical_points(Option(FAST, [dataclasses.replace(base, heights=heights)]))
+
+
+def test_no_field_near_the_start_in_reach_is_no_way_back() -> None:
+    points = _with_heights(start_field=None, pnr_whole_way=False, pnr_point=None,
+                           pnr_along_m=None)  # fmt: skip
+    assert any(p.kind == NO_WAY_BACK and "no usable field near T1" in p.what
+               for p in points)  # fmt: skip
+
+
+def test_start_field_out_of_reach_at_the_commit_height_is_no_way_back() -> None:
+    points = _with_heights(pnr_whole_way=False, pnr_point=None, pnr_along_m=None)
+    assert any(p.kind == NO_WAY_BACK and "out of reach at the commit height" in p.what
+               for p in points)  # fmt: skip
+
+
+def test_network_file_refuses_nan_and_a_list(tmp_path: Path) -> None:
+    path = tmp_path / "network.json"
+    path.write_text("[1]", encoding="utf-8")
+    with pytest.raises(NetworkFileError, match="another version"):
+        read_network(path)
+    data = _network_json()
+    text = json.dumps(data).replace('"median_top_m_msl": 2500.0', '"median_top_m_msl": NaN')
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(NetworkFileError, match="is damaged"):
+        read_network(path)

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import time
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -16,7 +18,7 @@ from comp_prep.geo.safety import StaleDatabaseError, landables_for_safety
 from comp_prep.geo.terrain import Terrain, tiles_for_box
 from comp_prep.routes.network_file import NetworkFileError, read_network
 from comp_prep.task.critical import critical_points
-from comp_prep.task.model import Task, TaskFileError
+from comp_prep.task.model import Task, TaskFileError, check_task
 from comp_prep.task.planner import Planner
 from comp_prep.task.tskfile import read_task
 
@@ -46,6 +48,9 @@ def print_task(task: Task) -> None:
     for i, tp in enumerate(task.points):
         leg = f"  (+{legs[i - 1] / 1000:.1f} km)" if i else ""
         print(f"  {tp.role:6} {tp.name}: {tp.zone.text()}{leg}")
+    if task.finish_min_m is not None:
+        ref = "above ground" if task.finish_min_above_ground else "MSL"
+        print(f"  minimum finish height: {task.finish_min_m:.0f} m {ref}")
     for warning in task.warnings:
         print(f"  WARNING: {warning}")
 
@@ -65,10 +70,15 @@ def run_task(
     terrain_dir: Path,
     organisers_cup: Path | None,
     out: Path,
+    finish_min_m_msl: float | None = None,
+    today: date | None = None,
 ) -> int:
     started = time.monotonic()
     try:
         task = read_task(task_file)
+        if finish_min_m_msl is not None:  # from the briefing (SeeYou files carry none)
+            task = check_task(dataclasses.replace(task, finish_min_m=finish_min_m_msl,
+                                                  finish_min_above_ground=False))  # fmt: skip
     except (TaskFileError, OSError) as error:
         print(f"Cannot read the task: {error}. No sheet was written.")
         return 2
@@ -130,7 +140,7 @@ def run_task(
     )
     print(f"Route options ({len(options)}):")
     for n, option in enumerate(options, 1):
-        print(f"  Option {n} ({option.role}): {option.label}, {option.length_m / 1000:.0f} km, "
+        print(f"  Option {n} ({option.title}): {option.label}, {option.length_m / 1000:.0f} km, "
               f"{option.known_share * 100:.0f} % on known routes")  # fmt: skip
         for point in critical_points(option):
             print(f"    - {point.where}: {point.what}"
@@ -140,18 +150,23 @@ def run_task(
             print(f"    ! {place}: {reason}")
     from comp_prep.task.sheet import write_sheet
 
+    made_on = (today or date.today()).isoformat()
     out.mkdir(parents=True, exist_ok=True)
-    pdf = out / f"{safe_name(task.name)}.pdf"
+    pdf = out / f"{made_on}-{safe_name(task.name)}.pdf"
     try:
-        write_sheet(pdf, task, options, network, fields, terrain, assumptions)
+        write_sheet(pdf, task, options, network, fields, terrain, assumptions, made_on)
     except OSError as error:
         print(f"Could not write the sheet {pdf} ({error}).")
         return 1
     print(f"Sheet: {pdf} ({time.monotonic() - started:.0f} s)")
-    if load.failed:
-        print(f"  WARNING: {len(load.failed)} terrain tile(s) missing: run comp-prep geo")
-        return 1
+    warnings = [f"{name}: {why}" for name, why in sorted(load.failed.items())]
+    if load.list_problem:
+        warnings.append(f"terrain tile list: {load.list_problem}")
+    if warnings:
+        warnings.insert(0, f"{len(load.failed)} terrain tile(s) missing (run comp-prep geo); "
+                        "fields there count as out of reach")  # fmt: skip
     if not wind.from_data:
-        print(f"  WARNING: headwind is only the minimum ({wind.note})")
-        return 1
-    return 0
+        warnings.append(f"headwind is only the minimum ({wind.note})")
+    for warning in warnings:
+        print(f"  WARNING: {warning}")
+    return 1 if warnings else 0

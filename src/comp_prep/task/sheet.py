@@ -31,6 +31,7 @@ from comp_prep.task.critical import (
     FEW_FIELDS,
     FINAL,
     NO_FIELD,
+    NO_WAY_BACK,
     PNR,
     TRAP,
     CriticalPoint,
@@ -92,9 +93,12 @@ def _terrain_image(terrain: Terrain, box: tuple[float, ...]) -> np.ndarray:
     return 0.45 * rgb + 0.55  # light, so lines and numbers stand out
 
 
-def _header(fig: Figure, task: Task, option: Option, n: int, total: int, page: str) -> None:
-    fig.text(0.04, 0.975, f"{task.name}", fontsize=11, weight="bold", va="top")
-    fig.text(0.04, 0.952, f"Option {n} of {total}: {option.role} - {page}", fontsize=9, va="top")
+def _header(
+    fig: Figure, task: Task, option: Option, n: int, total: int, page: str, made_on: str
+) -> None:
+    fig.text(0.04, 0.975, f"{task.name}  (sheet of {made_on})", fontsize=11, weight="bold",
+             va="top")  # fmt: skip
+    fig.text(0.04, 0.952, f"Option {n} of {total}: {option.title} - {page}", fontsize=9, va="top")
     fig.text(
         0.96, 0.975, option.label, fontsize=13, weight="bold", va="top", ha="right",
         color="white", bbox={"facecolor": LABEL_COLOUR[option.label], "edgecolor": "none",
@@ -121,6 +125,7 @@ def _map_page(
     fields: Sequence[SafeLandable],
     terrain: Terrain,
     assumptions: str,
+    made_on: str,
 ) -> None:
     fig = plt.figure(figsize=A5_IN)
     ax = fig.add_axes((0.04, 0.075, 0.92, 0.845))
@@ -179,13 +184,18 @@ def _map_page(
         colour = LABEL_COLOUR.get(p.label, "black")
         if p.kind in (COMMIT, FINAL):
             prefix = "FG " if p.kind == FINAL else ""
-            ax.annotate(f"{prefix}{p.height_text}", (x, y), xytext=(0, 7),
+            mark = "*" if p.computed else ""  # computed, no flights (ADR-0013)
+            word = "" if p.label == OK else f" {p.label[0]}"  # C / U: readable in grey print
+            ax.annotate(f"{prefix}{p.height_text}{mark}{word}", (x, y), xytext=(0, 7),
                         textcoords="offset points", ha="center", fontsize=8, weight="bold",
                         zorder=8, bbox={"facecolor": "white", "edgecolor": colour, "lw": 1.0,
+                                        "ls": "--" if p.computed else "-",
                                         "boxstyle": "round,pad=0.2"})  # fmt: skip
             ax.plot(x, y, marker="o", ms=3, color=colour, zorder=7)
-        elif p.kind == NO_FIELD:
-            ax.annotate("NO FIELD", (x, y), xytext=(0, 7), textcoords="offset points",
+        elif p.kind in (NO_FIELD, NO_WAY_BACK):
+            text = "NO FIELD" if p.kind == NO_FIELD else "NO WAY BACK"
+            ax.annotate(text, (x, y), xytext=(0, 7 if p.kind == NO_FIELD else -14),
+                        textcoords="offset points",
                         ha="center", fontsize=7.5, weight="bold", color="white", zorder=8,
                         bbox={"facecolor": LABEL_COLOUR[UNSAFE],
                               "boxstyle": "round,pad=0.2"})  # fmt: skip
@@ -214,11 +224,12 @@ def _map_page(
     ax.set_aspect("equal")
     ax.set_xticks([])
     ax.set_yticks([])
-    fig.text(0.04, 0.068, "Heights: m above sea level (GPS), at least, before leaving the climb "
-             "area (FG = final glide). Solid: known route; dashed: computed, no flights. "
+    fig.text(0.04, 0.071, "Heights: m above sea level (GPS), at least, before leaving the climb "
+             "area (FG = final glide; * and dashed box: computed, no flights; C = CAUTION, "
+             "U = UNSAFE).\nSolid line: known route; dashed: computed, no flights. "
              "Green triangle: field checked by you; white: rated online only. X: outlandings.",
              fontsize=4.6, va="top")  # fmt: skip
-    _header(fig, task, option, n, total, "map")
+    _header(fig, task, option, n, total, "map", made_on)
     _footer(fig, assumptions)
     pdf.savefig(fig)  # type: ignore[no-untyped-call]  # matplotlib has no types here
     plt.close(fig)
@@ -248,7 +259,7 @@ def _summary(option: Option) -> Entry:
         entry.append((f"- {gaps} part(s) without route data: heights computed, no flights "
                       "(dashed on the map)", DETAIL_PT, "normal", "black"))  # fmt: skip
     if others:
-        entry.append((f"- {len(others)} part(s) CAUTION: see the orange lines below",
+        entry.append((f"- {len(others)} part(s) CAUTION: marked CAUTION below, with the reasons",
                       DETAIL_PT, "normal", "black"))  # fmt: skip
     entry.append(("", 6, "normal", "black"))
     return entry
@@ -260,13 +271,15 @@ def _entries(points: list[CriticalPoint]) -> list[Entry]:
     last_commit: Entry | None = None
     for p in points:
         colour = LABEL_COLOUR.get(p.label, "black") if p.label != OK else "black"
-        if p.kind == PNR and last_commit is not None:
+        if p.kind in (PNR, NO_WAY_BACK) and last_commit is not None:
             last_commit.insert(-1, (f"    then {p.what} {p.where}", DETAIL_PT, "normal",
                                     "#333333"))  # fmt: skip
             continue
+        word = "" if p.label in (OK, "") else f"  {p.label}"
         if p.kind in (COMMIT, FINAL):
             arrow = "final glide" if p.kind == FINAL else f"-> {p.target}"
-            main = f"km {p.along_km:.0f}  {p.where} {arrow}:  min {p.height_text}"
+            computed = " computed" if p.computed else ""
+            main = f"km {p.along_km:.0f}  {p.where} {arrow}:  min {p.height_text}{computed}{word}"
         elif p.kind == NO_FIELD:
             main = f"km {p.along_km:.0f}  {p.where} -> {p.target}:  NO FIELD"
         elif p.kind == FEW_FIELDS:
@@ -281,6 +294,9 @@ def _entries(points: list[CriticalPoint]) -> list[Entry]:
         ]
         entry.extend(("    " + line, DETAIL_PT, "normal", "#333333")
                      for line in textwrap.wrap(p.note, 86))  # fmt: skip
+        for reason in p.reasons:
+            entry.extend(("    " + line, DETAIL_PT, "bold", colour)
+                         for line in textwrap.wrap(f"{p.label}: {reason}", 70))  # fmt: skip
         entry.append(("", 4, "normal", "black"))
         entries.append(entry)
         if p.kind in (COMMIT, FINAL, NO_FIELD):
@@ -296,6 +312,7 @@ def _table_pages(
     total: int,
     points: list[CriticalPoint],
     assumptions: str,
+    made_on: str,
 ) -> None:
     pages: list[Entry] = [[]]
     used = 0.0
@@ -314,7 +331,7 @@ def _table_pages(
             fig.text(0.05, y, text, fontsize=size, weight=weight, color=colour, va="top")
             y -= size * 1.3 / (A5_IN[1] * 72)
         name = "critical points" + (f" ({i}/{len(pages)})" if len(pages) > 1 else "")
-        _header(fig, task, option, n, total, name)
+        _header(fig, task, option, n, total, name, made_on)
         _footer(fig, assumptions)
         pdf.savefig(fig)  # type: ignore[no-untyped-call]  # matplotlib has no types here
         plt.close(fig)
@@ -328,14 +345,15 @@ def write_sheet(
     fields: Sequence[SafeLandable],
     terrain: Terrain,
     assumptions: str,
+    made_on: str,
 ) -> None:
     tmp = path.with_name(path.name + ".tmp")
     with PdfPages(tmp) as pdf:
         for n, option in enumerate(options, 1):
             points = critical_points(option)
             _map_page(pdf, task, option, n, len(options), points, network, fields, terrain,
-                      assumptions)  # fmt: skip
-            _table_pages(pdf, task, option, n, len(options), points, assumptions)
+                      assumptions, made_on)  # fmt: skip
+            _table_pages(pdf, task, option, n, len(options), points, assumptions, made_on)
         info = pdf.infodict()
         info["Title"] = f"Task sheet {task.name}"
     tmp.replace(path)

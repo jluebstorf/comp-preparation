@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from comp_prep.geo.cup import parse_cup_task, read_cup_task, turnpoint_names
+from comp_prep.geo.cup import turnpoint_names
+from comp_prep.task.cupfile import parse_cup_task, read_cup_task
 from comp_prep.task.model import CYLINDER, FINISH, LINE, SECTOR, START, TURN, TaskFileError
 from comp_prep.task.tskfile import parse_tsk, read_task
 
@@ -207,3 +208,70 @@ def test_read_task_by_suffix_and_refuses_others(tmp_path: Path) -> None:
     big.write_bytes(b"x" * 1_000_001)
     with pytest.raises(TaskFileError, match="much smaller"):
         read_task(big)
+
+
+# --- review round 1 fixes -------------------------------------------------------------------------
+
+
+def test_turnpoint_name_twice_at_different_positions_is_refused() -> None:
+    points = [*POINTS, '"NORTH","N2",IT,4310.000N,01250.000E,900.0m,1,,,,']
+    with pytest.raises(TaskFileError, match="'NORTH' appears 2 times"):
+        parse_cup_task(_cup(TASK_LINE, *ZONES, points=points))
+
+
+def test_missing_turnpoint_names_why_the_waypoint_list_failed() -> None:
+    points = [POINTS[0], POINTS[1], '"NORTH","N",IT,4300.000X,01250.000E,900.0m,1,,,,',
+              *POINTS[3:]]  # fmt: skip
+    with pytest.raises(TaskFileError, match=r"'NORTH' is in the task .*line 4: lat"):
+        parse_cup_task(_cup(TASK_LINE, *ZONES, points=points))
+
+
+def test_task_with_only_point_rows_needs_no_waypoint_list() -> None:
+    rows = [
+        TASK_LINE, *ZONES,
+        'Point=0,"START9","S9",IT,4227.000N,01251.000E,400.0m,1',
+        'Point=1,"NORTH","N",IT,4300.000N,01250.000E,900.0m,1',
+        'Point=2,"EAST","E",IT,4230.000N,01330.000E,800.0m,1',
+        'Point=3,"FIN","FIN",IT,4225.782N,01250.934E,391.0m,1',
+    ]  # fmt: skip
+    task = parse_cup_task("-----Related Tasks-----\n" + "\n".join(rows) + "\n")
+    assert [p.name for p in task.points] == ["START9", "NORTH", "EAST", "FIN"]
+
+
+def test_zone_without_radius_is_warned() -> None:
+    zones = [ZONES[0], "ObsZone=1,Style=1,A1=180", ZONES[2], ZONES[3]]
+    task = parse_cup_task(_cup(TASK_LINE, *zones))
+    assert any("NORTH: no zone radius in the file, assumed cylinder 0.5 km" in w
+               for w in task.warnings)  # fmt: skip
+
+
+def test_unicode_digit_as_point_number_is_a_plain_refusal() -> None:
+    with pytest.raises(TaskFileError, match="has no point number"):
+        parse_cup_task(_cup(TASK_LINE, "ObsZone=\u00b2,Style=1,R1=500m"))
+
+
+def test_xcsoar_optional_start_is_named_in_the_refusal() -> None:
+    text = _tsk().replace('<Point type="Finish">', '<Point type="OptionalStart"><Waypoint '
+                          'name="S2"><Location latitude="42.4" longitude="12.8"/></Waypoint>'
+                          '<ObservationZone type="Line" length="1000"/></Point>'
+                          '<Point type="Finish">')  # fmt: skip
+    with pytest.raises(TaskFileError, match="optional starts are not supported"):
+        parse_tsk(text)
+
+
+@pytest.mark.parametrize(
+    ("extra", "value", "above_ground"),
+    [(' finish_min_height="1200" finish_min_height_ref="MSL"', 1200.0, False),
+     (' finish_min_height="300"', 300.0, True), (' finish_min_height="0"', None, True)],
+)  # fmt: skip
+def test_xcsoar_minimum_finish_height_is_read(
+    extra: str, value: float | None, above_ground: bool
+) -> None:
+    task = parse_tsk(_tsk(extra=extra))
+    assert task.finish_min_m == value
+    assert task.finish_min_above_ground is above_ground
+
+
+def test_impossible_minimum_finish_height_is_refused() -> None:
+    with pytest.raises(TaskFileError, match="minimum finish height 9000 m is impossible"):
+        parse_tsk(_tsk(extra=' finish_min_height="9000"'))

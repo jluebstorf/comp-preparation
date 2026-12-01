@@ -49,6 +49,8 @@ class Task:
     aat: bool  # assigned area task (step 2 of spec 006)
     task_time_s: float | None  # AAT minimum time, if given
     warnings: tuple[str, ...] = ()
+    finish_min_m: float | None = None  # minimum finish height, if the task sets one
+    finish_min_above_ground: bool = False  # True: finish_min_m is above the finish's terrain
 
     @property
     def turnpoints(self) -> tuple[TaskPoint, ...]:
@@ -72,6 +74,10 @@ def check_task(task: Task) -> Task:
         raise TaskFileError(
             f"task '{task.name}' has {len(task.points)} point(s); a start, at least one "
             "turnpoint and a finish are needed"
+        )
+    if task.finish_min_m is not None and not 0 < task.finish_min_m <= 5000:
+        raise TaskFileError(
+            f"the minimum finish height {task.finish_min_m:.0f} m is impossible (0-5000 m)"
         )
     for point in task.points:
         if not 0 < point.zone.radius_m <= 100_000:
