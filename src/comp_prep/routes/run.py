@@ -38,6 +38,7 @@ from comp_prep.routes.maps import (
     traffic_squares,
 )
 from comp_prep.routes.network import build_routes, climb_areas, is_failure
+from comp_prep.routes.network_file import area_tops, write_network
 from comp_prep.routes.output import Maps, write_csvs, write_kml, write_routes_csv
 from comp_prep.routes.routeview import route_view
 from comp_prep.routes.settings import SettingsError, read_settings
@@ -255,6 +256,8 @@ def run_routes(
                   quiet_min=settings.traffic_map_quiet_min_flights)  # fmt: skip
         write_csvs(maps, grid, out)
         write_routes_csv(maps, out / "routes.csv")
+        write_network(out / "network.json", areas,
+                      area_tops(areas, on_task, settings.area_radius_m), views, found)  # fmt: skip
         (out / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as error:
         print(f"Could not write the maps to {out} ({error}); the files there may be mixed old "
@@ -268,7 +271,8 @@ def run_routes(
         print(f"  Terrain tile list: {load.list_problem}")
     print(
         f"Maps for Google Earth: {out / 'routes.kml'}; tables: {out / 'traffic.csv'}, "
-        f"{out / 'thermals.csv'}, {out / 'danger.csv'}, {out / 'routes.csv'}; what was left "
+        f"{out / 'thermals.csv'}, {out / 'danger.csv'}, {out / 'routes.csv'}; for comp-prep "
+        f"task: {out / 'network.json'}; what was left "
         f"out: {out / 'summary.txt'}"
     )
     # Flights without trusted heights do not make the run incomplete: that is a lasting property

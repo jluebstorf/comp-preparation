@@ -9,6 +9,7 @@ dependencies = [
     "defusedxml>=0.7.1",
     "duckdb>=2.0.1",
     "imagecodecs>=2026.11.11",
+    "matplotlib>=3.11.2",
     "numpy>=2.5.5",
     "tifffile>=2026.11.26",
 ]

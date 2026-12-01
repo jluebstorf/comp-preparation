@@ -328,7 +328,8 @@ def test_routes_command_writes_the_maps_without_names_or_flight_ids(
     assert "Routes: 0 between" in printed  # one climb per flight: no glide from climb to climb
     files = {p.name: p.read_text(encoding="utf-8") for p in out.iterdir()}
     assert set(files) == {
-        "routes.kml", "traffic.csv", "thermals.csv", "danger.csv", "summary.txt", "routes.csv"
+        "routes.kml", "traffic.csv", "thermals.csv", "danger.csv", "summary.txt", "routes.csv",
+        "network.json",
     }  # fmt: skip
     assert files["routes.csv"].startswith("route,from_area,to_area")
     for text in [*files.values(), printed]:

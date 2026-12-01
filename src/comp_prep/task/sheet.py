@@ -1,0 +1,298 @@
+"""The task sheet: one PDF, A5 portrait, per option a map page and a table page (spec 006, AC7).
+
+Readable in black and white: safety labels are words, gap legs are dashed, heights are numbers in
+boxes. Every page carries the disclaimer and the assumptions.
+"""
+
+from __future__ import annotations
+
+import math
+import textwrap
+from collections.abc import Sequence
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")  # no screen needed; must come before pyplot
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.colors import LightSource
+from matplotlib.figure import Figure
+from matplotlib.patches import Circle
+
+from comp_prep.geo.safety import CHECKED_BY_PO, SafeLandable
+from comp_prep.geo.terrain import ATTRIBUTION, Terrain
+from comp_prep.routes.network import distance_to_path_m
+from comp_prep.routes.network_file import Network
+from comp_prep.task.critical import (
+    COMMIT,
+    FEW_FIELDS,
+    FINAL,
+    NO_FIELD,
+    PNR,
+    TRAP,
+    CriticalPoint,
+    critical_points,
+)
+from comp_prep.task.model import CYLINDER, LINE, Task
+from comp_prep.task.planner import CAUTION, OK, UNSAFE, Option
+
+A5_IN = (5.83, 8.27)
+DISCLAIMER = (
+    "Planning aid only - never replaces the flight computer's live reach calculation or your "
+    "judgement."
+)
+LABEL_COLOUR = {OK: "#1f4e9c", CAUTION: "#c46a00", UNSAFE: "#c00000"}
+FIELD_NAMES_KM = 5.0  # fields this close to the option's path are named on the map
+FIELDS_SHOWN_KM = 15.0
+TERRAIN_PIXELS = 300
+MAIN_PT = 12  # main line of each critical point (AC7: at least 12 pt at A5)
+DETAIL_PT = 8.5
+M_PER_DEG = 111_195.0
+
+
+def _xy(lat: float, lon: float, lat0: float) -> tuple[float, float]:
+    return lon * math.cos(math.radians(lat0)), lat
+
+
+def _extent(points: Sequence[tuple[float, float]], aspect: float) -> tuple[float, ...]:
+    """(lat_min, lat_max, lon_min, lon_max) around the points, padded, at the axes' aspect."""
+    lats = [p[0] for p in points]
+    lons = [p[1] for p in points]
+    lat0 = (min(lats) + max(lats)) / 2
+    k = math.cos(math.radians(lat0))
+    height = (max(lats) - min(lats)) * 1.12 + 0.05
+    width = (max(lons) - min(lons)) * k * 1.12 + 0.05
+    if width / height > aspect:
+        height = width / aspect
+    else:
+        width = height * aspect
+    clat, clon = lat0, (min(lons) + max(lons)) / 2
+    return clat - height / 2, clat + height / 2, clon - width / 2 / k, clon + width / 2 / k
+
+
+def _terrain_image(terrain: Terrain, box: tuple[float, ...]) -> np.ndarray:
+    lat_min, lat_max, lon_min, lon_max = box
+    ny = TERRAIN_PIXELS
+    nx = max(2, int(ny * (lon_max - lon_min) * math.cos(math.radians((lat_min + lat_max) / 2))
+                    / (lat_max - lat_min)))  # fmt: skip
+    lats = np.linspace(lat_max, lat_min, ny)
+    lons = np.linspace(lon_min, lon_max, nx)
+    grid_lon, grid_lat = np.meshgrid(lons, lats)
+    z = terrain.heights_m(grid_lat, grid_lon)
+    z = np.where(np.isfinite(z), z, 0.0)
+    cell_m = (lat_max - lat_min) * M_PER_DEG / ny
+    shade = LightSource(azdeg=315, altdeg=45).shade(
+        z, cmap=plt.get_cmap("gist_earth"), vert_exag=1.0, dx=cell_m, dy=cell_m,
+        blend_mode="soft", vmin=-200, vmax=3000,
+    )  # fmt: skip
+    rgb = np.asarray(shade)[..., :3]
+    return 0.45 * rgb + 0.55  # light, so lines and numbers stand out
+
+
+def _header(fig: Figure, task: Task, option: Option, n: int, total: int, page: str) -> None:
+    fig.text(0.04, 0.975, f"{task.name}", fontsize=11, weight="bold", va="top")
+    fig.text(0.04, 0.952, f"Option {n} of {total}: {option.role} - {page}", fontsize=9, va="top")
+    fig.text(
+        0.96, 0.975, option.label, fontsize=13, weight="bold", va="top", ha="right",
+        color="white", bbox={"facecolor": LABEL_COLOUR[option.label], "edgecolor": "none",
+                             "boxstyle": "round,pad=0.25"},
+    )  # fmt: skip
+    fig.text(0.96, 0.935, f"{option.length_m / 1000:.0f} km, {option.known_share * 100:.0f} % on "
+             "known routes", fontsize=7.5, va="top", ha="right")  # fmt: skip
+
+
+def _footer(fig: Figure, assumptions: str) -> None:
+    fig.text(0.04, 0.052, DISCLAIMER, fontsize=7, weight="bold", va="top")
+    text = "Assumptions: " + assumptions + " " + ATTRIBUTION
+    fig.text(0.04, 0.036, "\n".join(textwrap.wrap(text, 175)), fontsize=3.6, va="top")
+
+
+def _map_page(
+    pdf: PdfPages,
+    task: Task,
+    option: Option,
+    n: int,
+    total: int,
+    points: list[CriticalPoint],
+    network: Network,
+    fields: Sequence[SafeLandable],
+    terrain: Terrain,
+    assumptions: str,
+) -> None:
+    fig = plt.figure(figsize=A5_IN)
+    ax = fig.add_axes((0.04, 0.075, 0.92, 0.845))
+    path = option.path
+    everything = path + [(p.lat_deg, p.lon_deg) for p in task.points]
+    box = _extent(everything, 0.92 * A5_IN[0] / (0.845 * A5_IN[1]))
+    lat0 = (box[0] + box[1]) / 2
+    k = math.cos(math.radians(lat0))
+    image = _terrain_image(terrain, box)
+    ax.imshow(image, extent=(box[2] * k, box[3] * k, box[0], box[1]), origin="upper",
+              interpolation="bilinear", zorder=0)  # fmt: skip
+
+    def xy(lat: float, lon: float) -> tuple[float, float]:
+        return _xy(lat, lon, lat0)
+
+    # task: legs and zones
+    tx, ty = zip(*(xy(p.lat_deg, p.lon_deg) for p in task.points), strict=True)
+    ax.plot(tx, ty, color="black", lw=0.6, ls=(0, (4, 3)), zorder=2)
+    for tp in task.points:
+        x, y = xy(tp.lat_deg, tp.lon_deg)
+        r = tp.zone.radius_m / M_PER_DEG
+        if tp.zone.kind == CYLINDER or (tp.zone.kind != LINE and tp.role != "start"):
+            ax.add_patch(Circle((x, y), r, fill=False, color="black", lw=0.6, zorder=2))
+        ax.plot(x, y, marker="^" if tp.role == "start" else "s" if tp.role == "finish" else "o",
+                ms=4, color="black", zorder=3)  # fmt: skip
+        ax.annotate(tp.name, (x, y), xytext=(4, 4), textcoords="offset points", fontsize=6,
+                    weight="bold", zorder=6,
+                    bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.7,
+                          "pad": 0.5})  # fmt: skip
+    # danger clusters
+    for d in network.danger:
+        x, y = xy(d.lat_deg, d.lon_deg)
+        ax.plot(x, y, marker="X", ms=3 + min(d.events, 6), color="#c00000", mec="white",
+                mew=0.4, zorder=3)  # fmt: skip
+    # usable fields near the option
+    for f in fields:
+        dist = distance_to_path_m((f.lat_deg, f.lon_deg), path) / 1000
+        if dist > FIELDS_SHOWN_KM:
+            continue
+        x, y = xy(f.lat_deg, f.lon_deg)
+        checked = f.basis == CHECKED_BY_PO
+        ax.plot(x, y, marker="^", ms=4.5, mfc="#1a8f1a" if checked else "white",
+                mec="#1a8f1a", mew=0.8, zorder=4)  # fmt: skip
+        if dist <= FIELD_NAMES_KM:
+            ax.annotate(f.name, (x, y), xytext=(3, -6), textcoords="offset points",
+                        fontsize=4.5, color="#0d5c0d", zorder=4)  # fmt: skip
+    # the option, leg by leg
+    for result in option.legs:
+        colour = LABEL_COLOUR[result.label]
+        lx, ly = zip(*(xy(*p) for p in result.leg.path), strict=True)
+        ax.plot(lx, ly, color=colour, lw=2.0, ls="-" if result.leg.route else (0, (5, 2.5)),
+                zorder=5, solid_capstyle="round")  # fmt: skip
+    # numbers
+    for p in points:
+        x, y = xy(p.lat_deg, p.lon_deg)
+        colour = LABEL_COLOUR.get(p.label, "black")
+        if p.kind in (COMMIT, FINAL):
+            prefix = "FG " if p.kind == FINAL else ""
+            ax.annotate(f"{prefix}{p.height_text}", (x, y), xytext=(0, 7),
+                        textcoords="offset points", ha="center", fontsize=8, weight="bold",
+                        zorder=8, bbox={"facecolor": "white", "edgecolor": colour, "lw": 1.0,
+                                        "boxstyle": "round,pad=0.2"})  # fmt: skip
+            ax.plot(x, y, marker="o", ms=3, color=colour, zorder=7)
+        elif p.kind == NO_FIELD:
+            ax.annotate("NO FIELD", (x, y), xytext=(0, 7), textcoords="offset points",
+                        ha="center", fontsize=7.5, weight="bold", color="white", zorder=8,
+                        bbox={"facecolor": LABEL_COLOUR[UNSAFE],
+                              "boxstyle": "round,pad=0.2"})  # fmt: skip
+        elif p.kind == PNR:
+            ax.plot(x, y, marker="x", ms=6, mew=1.5, color="black", zorder=7)
+            ax.annotate("PNR", (x, y), xytext=(4, -8), textcoords="offset points", fontsize=5.5,
+                        weight="bold", zorder=7)  # fmt: skip
+        elif p.kind == TRAP:
+            ax.annotate("TRAP", (x, y), xytext=(0, -12), textcoords="offset points",
+                        ha="center", fontsize=7, weight="bold", color="white", zorder=8,
+                        bbox={"facecolor": LABEL_COLOUR[UNSAFE],
+                              "boxstyle": "round,pad=0.2"})  # fmt: skip
+        elif p.kind == FEW_FIELDS:
+            ax.annotate("few fields", (x, y), xytext=(0, -10), textcoords="offset points",
+                        ha="center", fontsize=5.5, style="italic", zorder=7,
+                        bbox={"facecolor": "white", "edgecolor": "black", "lw": 0.4,
+                              "boxstyle": "round,pad=0.15"})  # fmt: skip
+    # scale bar (20 km) and legend line
+    x0, y0 = box[2] * k + (box[3] - box[2]) * k * 0.04, box[0] + (box[1] - box[0]) * 0.03
+    bar = 20_000 / M_PER_DEG
+    ax.plot([x0, x0 + bar], [y0, y0], color="black", lw=2, zorder=9)
+    ax.text(x0 + bar / 2, y0 + (box[1] - box[0]) * 0.008, "20 km", ha="center", fontsize=6,
+            zorder=9)  # fmt: skip
+    ax.set_xlim(box[2] * k, box[3] * k)
+    ax.set_ylim(box[0], box[1])
+    ax.set_aspect("equal")
+    ax.set_xticks([])
+    ax.set_yticks([])
+    fig.text(0.04, 0.068, "Heights: m above sea level (GPS), at least, before leaving the climb "
+             "area (FG = final glide). Solid: known route; dashed: computed, no flights. "
+             "Green triangle: field checked by you; white: rated online only. X: outlandings.",
+             fontsize=4.6, va="top")  # fmt: skip
+    _header(fig, task, option, n, total, "map")
+    _footer(fig, assumptions)
+    pdf.savefig(fig)  # type: ignore[no-untyped-call]  # matplotlib has no types here
+    plt.close(fig)
+
+
+def _table_pages(
+    pdf: PdfPages,
+    task: Task,
+    option: Option,
+    n: int,
+    total: int,
+    points: list[CriticalPoint],
+    assumptions: str,
+) -> None:
+    blocks: list[tuple[str, float, str, str]] = []  # (text, size, weight, colour)
+    if option.label != OK:
+        blocks.append((f"{option.label} because:", 10, "bold", LABEL_COLOUR[option.label]))
+        seen = set()
+        for place, reason in option.reasons:
+            if (place, reason) in seen:
+                continue
+            seen.add((place, reason))
+            for line in textwrap.wrap(f"- {place}: {reason}", 70):
+                blocks.append((line, DETAIL_PT, "normal", "black"))
+        blocks.append(("", 6, "normal", "black"))
+    for p in points:
+        main = f"km {p.along_km:.0f}  {p.where}: {p.what}"
+        if p.height_text:
+            main += f" {p.height_text}"
+        colour = LABEL_COLOUR.get(p.label, "black") if p.label != OK else "black"
+        for i, line in enumerate(textwrap.wrap(main, 48)):
+            blocks.append((line if i == 0 else "    " + line, MAIN_PT, "bold", colour))
+        for line in textwrap.wrap(p.note, 88):
+            blocks.append(("    " + line, DETAIL_PT, "normal", "#333333"))
+        blocks.append(("", 4, "normal", "black"))
+    pages: list[list[tuple[str, float, str, str]]] = [[]]
+    used = 0.0
+    room = 0.80 * A5_IN[1] * 72  # points of height for the table
+    for block in blocks:
+        height = block[1] * 1.3
+        if used + height > room and pages[-1]:
+            pages.append([])
+            used = 0.0
+        pages[-1].append(block)
+        used += height
+    for i, page in enumerate(pages, 1):
+        fig = plt.figure(figsize=A5_IN)
+        y = 0.905
+        for text, size, weight, colour in page:
+            fig.text(0.05, y, text, fontsize=size, weight=weight, color=colour, va="top")
+            y -= size * 1.3 / (A5_IN[1] * 72)
+        name = "critical points" + (f" ({i}/{len(pages)})" if len(pages) > 1 else "")
+        _header(fig, task, option, n, total, name)
+        _footer(fig, assumptions)
+        pdf.savefig(fig)  # type: ignore[no-untyped-call]  # matplotlib has no types here
+        plt.close(fig)
+
+
+def write_sheet(
+    path: Path,
+    task: Task,
+    options: Sequence[Option],
+    network: Network,
+    fields: Sequence[SafeLandable],
+    terrain: Terrain,
+    assumptions: str,
+) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    with PdfPages(tmp) as pdf:
+        for n, option in enumerate(options, 1):
+            points = critical_points(option)
+            _map_page(pdf, task, option, n, len(options), points, network, fields, terrain,
+                      assumptions)  # fmt: skip
+            _table_pages(pdf, task, option, n, len(options), points, assumptions)
+        info = pdf.infodict()
+        info["Title"] = f"Task sheet {task.name}"
+    tmp.replace(path)
