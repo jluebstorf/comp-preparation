@@ -3,7 +3,20 @@
 Work runs in Claude Code on the PO's Mac, in this folder: the flight logs live only here
 (ADR-0007). Read this first, then `backlog/BACKLOG.md`.
 
-## Where we are (2026-12-01)
+## Where we are (2026-12-01, later): spec 006 step 2a (AAT) built and reviewed
+- Branch `feat/006-step2-aat` (on top of `feat/006-task-kneeboard`, neither merged):
+  `uv run comp-prep task <task.cup|.tsk> [--speed <km/h>]` plans assigned area tasks: turn
+  choices at climb areas, the fast pilots' past turn spots and depth points, fitted to the
+  minimum time + 5 min; per area nearer / planned / farther with minutes, commit height and
+  label, "be here by". Run `comp-prep routes` first (network.json format 3: turn spots, typical
+  AAT speed 121 km/h). Rules: spec 006 "How step 2a reads the rules"; check: AC13.
+- Found in review: SeeYou A12 points back to the turnpoint (sector opens to A12+180), checked
+  on 19 real logs. Review minors: B-048. Next: B-047 (ridge stretches, step 2b, needs
+  clarifying), B-034 (more checked fields lowers many UNSAFE labels).
+- Past AAT tasks as .cup files for testing: rebuilt from the catalogue by a one-off script
+  (not committed), in `data/tasks/past/*-aat.cup`.
+
+## Where we were (2026-12-01, earlier)
 - **Spec 006 step 1 (B-038, racing tasks) is built and reviewed** on branch
   `feat/006-task-kneeboard` (not merged yet): `uv run comp-prep task <task.cup|.tsk>
   [--finish-min <m MSL>]` writes `data/tasks/out/<date>-<task>.pdf` (A5: per option a map page
