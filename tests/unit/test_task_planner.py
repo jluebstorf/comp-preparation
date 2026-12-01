@@ -555,6 +555,9 @@ def test_minimum_finish_height_above_unknown_ground_is_said_not_guessed() -> Non
                       safety=SAFETY)  # fmt: skip
     assert planner.finish_min_m_msl is None
     assert "NOT included: terrain at the finish unknown" in planner.finish_note
+    final = planner.result(_final_leg(planner))
+    assert final.label != OK
+    assert any("NOT included" in r for r in final.reasons)
 
 
 def test_way_back_open_the_whole_way_is_said_on_the_commit_line() -> None:

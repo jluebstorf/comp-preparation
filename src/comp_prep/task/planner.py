@@ -367,6 +367,8 @@ class Planner:
             caution.append(NOT_CHECKED.format(name=field_.name, basis=field_.basis))
         if heights.terrain_unknown:
             caution.append(TERRAIN_UNKNOWN)
+        if leg.final and self.task.finish_min_m is not None and self.finish_min_m_msl is None:
+            caution.append(self.finish_note)  # the finish rule could not be included
         label = UNSAFE if unsafe else CAUTION if caution else OK
         return label, tuple(unsafe + caution)
 

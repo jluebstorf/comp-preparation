@@ -1,9 +1,26 @@
-# Handover (2026-11-30, end of the spec 005 session on the PO's Mac)
+# Handover (2026-12-01, end of the spec 006 step 1 session on the PO's Mac)
 
 Work runs in Claude Code on the PO's Mac, in this folder: the flight logs live only here
 (ADR-0007). Read this first, then `backlog/BACKLOG.md`.
 
-## Where we are
+## Where we are (2026-12-01)
+- **Spec 006 step 1 (B-038, racing tasks) is built and reviewed** on branch
+  `feat/006-task-kneeboard` (not merged yet): `uv run comp-prep task <task.cup|.tsk>
+  [--finish-min <m MSL>]` writes `data/tasks/out/<date>-<task>.pdf` (A5: per option a map page
+  and 1-2 pages of critical points). Needs `comp-prep routes` first (writes
+  `data/routes/network.json`). Rules as built: spec 006 "How step 1 reads the rules"; check
+  against 5 past tasks: spec 006 AC9.
+- PO decisions 2026-12-01: computed heights in gaps (ADR-0013); rule B (above median climb top
+  = CAUTION, above 90th percentile = UNSAFE).
+- **Open PO question**: may the start leg and the final glide (never route data) be OK, i.e.
+  CAUTION only for their own reasons? Spec 006 "Open questions". Until answered: conservative.
+- Next: step 2 (AAT, AC10-AC11): the architecture review's three prerequisites are in the
+  review notes: full zone shape, shared leg caches across planner runs, fast pilots' speed in
+  network.json (format 3). Review minors: B-046.
+- Past racing tasks as .cup files for testing can be rebuilt from the catalogue (`task_points`
+  table) with a short script (not committed: it is a one-off).
+
+## Earlier (2026-11-30)
 - **Spec 005 (B-040) is done and merged**: `uv run comp-prep routes` writes
   `data/routes/routes.kml` (Google Earth) and CSV tables:
   - maps: traffic, thermals, danger (outlandings incl. engine saves, landings at other airfields,
