@@ -113,7 +113,21 @@ def build_parser() -> argparse.ArgumentParser:
         default=CHECKED_LIST,
         help=f"your list of checked landable fields (default: {CHECKED_LIST})",
     )
+    _add_task_parser(commands)
     return parser
+
+
+def _add_task_parser(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    task = commands.add_parser(
+        "task", help="route options and critical heights for the day's task file (spec 006)"
+    )
+    task.add_argument("file", type=Path, help="the day's task: SeeYou .cup with a task or .tsk")
+    task.add_argument("--out", type=Path, default=DATA_DIR / "tasks" / "out")
+    task.add_argument("--routes", type=Path, default=DATA_DIR / "routes" / "network.json",
+                      help="network file written by comp-prep routes")  # fmt: skip
+    task.add_argument("--assumptions", type=Path, default=SECTIONS_DIR / "assumptions.toml")
+    task.add_argument("--checked", type=Path, default=CHECKED_LIST)
+    task.add_argument("--inbox", type=Path, default=DATA_DIR / "inbox")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -128,8 +142,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return run_cards_command(args)
     if args.command == "routes":
         return run_routes_command(args)
+    if args.command == "task":
+        return run_task_command(args)
     print(
-        "comp-prep is set up. Commands: catalogue, flights, geo, cards, routes "
+        "comp-prep is set up. Commands: catalogue, flights, geo, cards, routes, task "
         "(see comp-prep --help)."
     )
     return 0
@@ -302,6 +318,32 @@ def run_routes_command(args: argparse.Namespace) -> int:
         out=args.out,
         safety_settings_path=args.assumptions,
         checked_path=args.checked,
+    )
+
+
+def run_task_command(args: argparse.Namespace) -> int:
+    from comp_prep.task.run import organisers_cup, run_task
+
+    out = args.out.resolve()
+    if not out.is_relative_to(DATA_DIR.resolve()) or out.is_relative_to(
+        (DATA_DIR / "inbox").resolve()
+    ):
+        print(
+            f"Refusing to write outside {DATA_DIR}/ or into {DATA_DIR}/inbox/ (saved pages there "
+            "are committed): the sheet uses other pilots' flights and stays local. Use "
+            "data/tasks/out."
+        )
+        return 2
+    return run_task(
+        task_file=args.file,
+        network_path=args.routes,
+        flights_db=DATA_DIR / "flights" / "flights.duckdb",
+        geo_db=DATA_DIR / "geo" / "geo.duckdb",
+        checked_path=args.checked,
+        safety_settings_path=args.assumptions,
+        terrain_dir=DATA_DIR / "terrain",
+        organisers_cup=organisers_cup(args.inbox),
+        out=args.out,
     )
 
 

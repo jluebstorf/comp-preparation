@@ -66,13 +66,15 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
    then that part is drawn differently (dashed line) and labelled **"no route data"**. Its
    heights follow the rule the PO chooses in decision D1 (see "Decisions"). It never gets a
    number that looks the same as a number from observed routes.
-5. **AC5 – Safety label per option**
+5. **AC5 – Safety label per option** (rule B, PO 2026-12-01)
    Each option gets one label, worst part wins:
    - **UNSAFE** – any part has no usable field reachable (spec 005 "no field at the end"),
-     a trap warning, or a commit height above the typical top of the climbs in that climb area
-     (the median climb top from spec 005 AC2: you would rarely get high enough);
-   - **CAUTION** – any part with "no route data", a field rated by streckenflug.at but not
-     checked by the PO, or fewer than 5 flights behind a height;
+     a trap warning, or a commit height above the **90th percentile** of the climb tops in that
+     climb area (only 1 climb in 10 gets that high; needs at least 10 known tops);
+   - **CAUTION** – any part with a commit height above the **median** climb top (you need a
+     better than average climb), "no route data", a field rated by streckenflug.at but not
+     checked by the PO, fewer than 5 flights behind a height, climb tops unknown or too few to
+     judge, terrain unknown;
    - **OK** – none of the above.
    The sheet lists every reason with the part of the task it applies to.
 6. **AC6 – Critical points**
@@ -92,8 +94,9 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
    - per option, an **A5 portrait map sheet**: terrain shading, the task (zones, legs), the
      route option, usable fields with names (checked by the PO; rated-only fields shown as such),
      airfields, danger clusters, and the commit heights written at their climb areas;
-   - per option, an **A5 table sheet** with the critical points of AC6 in large print (at least
-     12 pt when printed at A5), readable on a phone screen without zooming the table;
+   - per option, an **A5 table sheet** with the critical points of AC6: each point's main line
+     (place, what, height) in large print (at least 12 pt when printed at A5), the details
+     below it (field, fast pilots' height) smaller; more pages if needed; readable on a phone;
    - a header with task name, date, option number, safety label, and the line "Planning aid
      only – never replaces the flight computer's live reach calculation or your judgement".
    It prints readably in black and white (safety labels are words, not only colours).
@@ -142,6 +145,12 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
   and paper; weather later.
 - PO, 2026-12-01: spec confirmed; the UNSAFE / CAUTION / OK rule as in AC5; "few fields" = more
   than 20 km to the nearest usable field; 5 past racing tasks chosen by the agent for AC9.
+- PO, 2026-12-01 (after the first run on 11 past tasks: with the median rule nearly every option
+  was UNSAFE, because the conservative commit heights are often a few hundred metres above the
+  median climb top): **rule B** - above the median climb top = CAUTION, above the 90th
+  percentile = UNSAFE. Heights themselves unchanged.
+- Agent, 2026-12-01: on the table page only each point's main line is 12 pt; details are
+  smaller, so a 400 km task fits on 2-3 pages.
 - **D1 – Gaps without route data**: PO, 2026-12-01: computed (option B): the spec 004 engine
   along the straight line of the gap, labelled "computed, no flights" (ADR-0013).
 
