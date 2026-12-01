@@ -72,7 +72,8 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
      a trap warning, or a commit height above the **90th percentile** of the climb tops in that
      climb area (only 1 climb in 10 gets that high; needs at least 10 known tops);
    - **CAUTION** – any part with a commit height above the **median** climb top (you need a
-     better than average climb), "no route data", a field rated by streckenflug.at but not
+     better than average climb), "no route data" (not for the straight leg from the start line
+     or the straight final glide: no route can end there; PO 2026-12-01), a field rated by streckenflug.at but not
      checked by the PO, fewer than 5 flights behind a height, climb tops unknown or too few to
      judge, terrain unknown;
    - **OK** – none of the above.
@@ -155,15 +156,15 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
   better label is shown as its own option; it is merged ("also the safest way found") only if
   it is not safer. AC2's ranking is read as a fixed order (most flown by fast pilots, safest,
   alternative), since AC3 needs the fast option and the safest side by side.
+- PO, 2026-12-01 (QA review found that no option could ever be OK): the straight leg from the
+  start line and the straight final glide are CAUTION only for their own reasons, not for "no
+  route data" (no route can end at the start line or the finish). Their heights still come from
+  the safety engine and are still marked "computed". A leg through a turnpoint stays CAUTION.
 - **D1 – Gaps without route data**: PO, 2026-12-01: computed (option B): the spec 004 engine
   along the straight line of the gap, labelled "computed, no flights" (ADR-0013).
 
 ## Open questions (for the PO)
-- **Can an option be OK?** (QA review, 2026-12-01) The leg from the start line to the first
-  climb area and the final glide never have route data (no route ends at the start line or the
-  finish), so by AC5 they are always CAUTION, and no option can be OK. Asked the PO whether
-  these two legs should count as CAUTION only for their own reasons (field not checked, climb
-  top, ...), not for "no route data". Until then: as AC5 says (conservative).
+- None for step 1.
 
 ## How step 1 reads the rules (built 2026-12-01)
 - **Data**: `comp-prep routes` now also writes `data/routes/network.json` (climb areas with
@@ -227,7 +228,7 @@ commit height on routes like R104 (L'Aquila) and R75 that only 1 climb in 10 rea
 | AC2 | `test_task_planner.py::test_option_follows_known_routes_and_reaches_the_turnpoint_on_a_route`, `test_turnpoint_off_every_route_is_flown_through_its_centre_with_no_route_data`, `test_alternative_differs_from_the_first_option_or_is_dropped`, `test_no_option_when_a_turnpoint_is_beyond_every_gap` | ✅ |
 | AC3 | `test_fast_unsafe_option_is_shown_with_the_safest_beside_it`, `test_safest_equal_to_fast_is_said_on_the_one_option`, `test_options_keep_a_safer_twin`, `test_nearly_the_same_but_safer_way_is_kept_as_its_own_option` | ✅ |
 | AC4 | `test_turnpoint_off_every_route_...`, `test_gap_without_route_data_is_at_least_caution`, `test_critical_points_in_flying_order_with_final_glide` ("computed, no flights") | ✅ |
-| AC5 | `test_known_route_with_checked_field_below_the_median_top_is_ok`, `test_commit_above_the_median_climb_top_is_caution`, `test_commit_above_the_90th_percentile_climb_top_is_unsafe`, `test_too_few_tops_for_a_90th_percentile_is_said`, `test_unknown_climb_tops_are_caution`, `test_trap_is_unsafe`, `test_no_reachable_field_is_unsafe`, `test_field_not_checked_by_the_po_is_caution`, `test_route_with_few_flights_is_caution`, `test_unknown_terrain_is_caution`, `test_option_label_is_the_worst_leg`, `test_quick_label_matches_the_full_label_and_is_cached` | ✅ |
+| AC5 | `test_option_on_known_routes_with_checked_fields_is_ok`, `test_final_glide_through_a_turnpoint_without_route_data_stays_caution`, `test_known_route_with_checked_field_below_the_median_top_is_ok`, `test_commit_above_the_median_climb_top_is_caution`, `test_commit_above_the_90th_percentile_climb_top_is_unsafe`, `test_too_few_tops_for_a_90th_percentile_is_said`, `test_unknown_climb_tops_are_caution`, `test_trap_is_unsafe`, `test_no_reachable_field_is_unsafe`, `test_field_not_checked_by_the_po_is_caution`, `test_route_with_few_flights_is_caution`, `test_unknown_terrain_is_caution`, `test_option_label_is_the_worst_leg`, `test_quick_label_matches_the_full_label_and_is_cached` | ✅ |
 | AC6 | `test_commit_height_on_a_known_route_is_the_safety_engine_number` (oracle 1800 m), `test_final_glide_height_without_a_finish_minimum_is_the_engine_number` (oracle 900 m), `test_minimum_finish_height_raises_the_final_glide` (oracle 1700 m), `test_minimum_finish_height_above_*`, `test_way_back_*`, `test_no_field_near_the_start_*`, `test_start_field_out_of_reach_*`, `test_point_of_no_return_appears_when_the_start_field_goes_out_of_reach` (oracle 30 km), `test_critical_points_*`, `test_few_fields_*`, `test_routes_step2.py::test_commit_height_without_the_return_part_is_the_same_number` | ✅ |
 | AC7 | `test_task_run.py::test_command_prints_the_task_and_options_and_writes_one_pdf` (dated name), `test_task_sheet.py` (label words, reasons, computed marks, date, disclaimer, assumptions); layout checked by eye on real tasks (map and table pages) | ✅ |
 | AC8 | `test_task_run.py` (missing / older network, changed checked list, unreadable database, missing terrain and wind, AAT refused, output folder guard); 13-23 s on real tasks | ✅ |

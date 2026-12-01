@@ -28,8 +28,9 @@ Options whose paths overlap by more than ``same_share`` count as one. At most th
 
 **Labels** (AC5, worst part wins; PO 2026-12-01, option B): UNSAFE = no usable field reachable,
 trap warning, or a commit height above the start area's 90th percentile climb top (only 1 climb
-in 10 gets that high); CAUTION = above the median climb top, no route data, a field not checked
-by the PO, fewer than 5 flights, climb tops unknown, terrain unknown; else OK.
+in 10 gets that high); CAUTION = above the median climb top, no route data (except the straight
+leg from the start line and the straight final glide, PO 2026-12-01), a field not checked by the
+PO, fewer than 5 flights, climb tops unknown, terrain unknown; else OK.
 """
 
 from __future__ import annotations
@@ -338,6 +339,13 @@ class Planner:
         return dataclasses.replace(heights, commit_m_msl=round_up_10(needed),
                                    limited_by=FINISH_HEIGHT)  # fmt: skip
 
+    @staticmethod
+    def open_ended(leg: Leg) -> bool:
+        """The straight leg from the start line, or the straight final glide: no route can end at
+        the start line or the finish, so missing route data is no reason for CAUTION there (PO,
+        2026-12-01); their own reasons still apply. A leg through a turnpoint is not one."""
+        return not leg.via and (leg.start.kind == "start" or leg.final)
+
     def _label(self, leg: Leg, heights: RouteHeights) -> tuple[str, tuple[str, ...]]:
         unsafe: list[str] = []
         caution: list[str] = []
@@ -347,7 +355,7 @@ class Planner:
             unsafe.extend(f"trap: {r}" for r in leg.route.landed_out_reasons)
             if leg.route.flights < MIN_ROUTE_FLIGHTS:
                 caution.append(FEW_FLIGHTS.format(n=leg.route.flights))
-        else:
+        elif not self.open_ended(leg):
             caution.append(NO_ROUTE_DATA)
         area: NetArea | None = self.network.areas.get(leg.start.name)
         if heights.commit_m_msl is not None and leg.start.kind == "area" and area is not None:

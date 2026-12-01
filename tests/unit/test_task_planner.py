@@ -598,3 +598,24 @@ def test_network_file_refuses_nan_and_a_list(tmp_path: Path) -> None:
     path.write_text(text, encoding="utf-8")
     with pytest.raises(NetworkFileError, match="is damaged"):
         read_network(path)
+
+
+def test_option_on_known_routes_with_checked_fields_is_ok() -> None:
+    """PO, 2026-12-01: the straight leg from the start line and the straight final glide have no
+    route data by nature; that alone is no reason for CAUTION."""
+    planner = _planner(_task(_east(60)), _line_network(), FIELDS)
+
+    option = planner.options()[0]
+
+    assert option.legs[0].leg.start.kind == "start" and option.legs[-1].leg.final
+    assert [r.label for r in option.legs] == [OK] * len(option.legs)
+    assert option.label == OK
+
+
+def test_final_glide_through_a_turnpoint_without_route_data_stays_caution() -> None:
+    planner = _planner(_task(_east(45, north_km=20), radius_m=500.0), _line_network(), FIELDS)
+    start = Node("area", A.name, A.lat_deg, A.lon_deg)
+    tp = planner.task.turnpoints[0]
+    leg = Leg(start, planner.finish, (start.point, (tp.lat_deg, tp.lon_deg), planner.finish.point),
+              None, (0,), final=True, via=tp.name)  # fmt: skip
+    assert NO_ROUTE_DATA in planner.result(leg).reasons

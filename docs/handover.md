@@ -12,8 +12,8 @@ Work runs in Claude Code on the PO's Mac, in this folder: the flight logs live o
   against 5 past tasks: spec 006 AC9.
 - PO decisions 2026-12-01: computed heights in gaps (ADR-0013); rule B (above median climb top
   = CAUTION, above 90th percentile = UNSAFE).
-- **Open PO question**: may the start leg and the final glide (never route data) be OK, i.e.
-  CAUTION only for their own reasons? Spec 006 "Open questions". Until answered: conservative.
+- PO 2026-12-01: the straight start leg and straight final glide may be OK (CAUTION only for
+  their own reasons, not for "no route data").
 - Next: step 2 (AAT, AC10-AC11): the architecture review's three prerequisites are in the
   review notes: full zone shape, shared leg caches across planner runs, fast pilots' speed in
   network.json (format 3). Review minors: B-046.
