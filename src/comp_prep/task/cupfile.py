@@ -24,6 +24,10 @@ from comp_prep.task.model import (
     LINE,
     SECTOR,
     START,
+    SYMMETRIC,
+    TO_NEXT,
+    TO_PREVIOUS,
+    TO_START,
     TURN,
     Task,
     TaskFileError,
@@ -33,6 +37,8 @@ from comp_prep.task.model import (
 )
 
 DEFAULT_RADIUS = "500m"
+# SeeYou ObsZone Style: 1 symmetric, 2 to the next point, 3 to the previous, 4 to the start
+CUP_STYLES = {"1": SYMMETRIC, "2": TO_NEXT, "3": TO_PREVIOUS, "4": TO_START}
 
 
 def _zone_length_m(text: str) -> float:
@@ -58,7 +64,19 @@ def zone_from_options(options: dict[str, str], name: str) -> Zone:
         return Zone(LINE, radius)
     if angle >= 180.0 and "r2" not in options:
         return Zone(CYLINDER, radius)
-    return Zone(SECTOR, radius)
+    if "r2" in options or not 0.0 < angle < 180.0:
+        return Zone(SECTOR, radius)  # keyhole and other shapes: a racing task turns at the point
+    style = options.get("style", "").strip()
+    if style == "0":  # fixed direction: A12 is the bearing of the sector's middle
+        try:
+            axis = float(options["a12"])
+        except (KeyError, ValueError):
+            return Zone(SECTOR, radius)
+        return Zone(SECTOR, radius, start_radial_deg=(axis - angle) % 360.0,
+                    end_radial_deg=(axis + angle) % 360.0)  # fmt: skip
+    orientation = CUP_STYLES.get(style, "")
+    return Zone(SECTOR, radius, orientation=orientation, half_angle_deg=angle if orientation
+                else None)  # fmt: skip
 
 
 def task_time_s(text: str) -> float | None:

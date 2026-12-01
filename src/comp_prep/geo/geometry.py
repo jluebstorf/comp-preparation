@@ -30,3 +30,27 @@ def destination(lat: float, lon: float, bearing: float, dist_m: float) -> tuple[
         math.sin(b) * math.sin(d) * math.cos(p1), math.cos(d) - math.sin(p1) * math.sin(p2)
     )
     return math.degrees(p2), (math.degrees(l2) + 540.0) % 360.0 - 180.0
+
+
+def within_sides(bearing: float, start_radial: float, end_radial: float) -> bool:
+    """True if ``bearing`` lies on the clockwise arc from ``start_radial`` to ``end_radial``."""
+    width = (end_radial - start_radial) % 360.0
+    return (bearing - start_radial) % 360.0 <= width if width else True
+
+
+def inside_area(
+    lat: float,
+    lon: float,
+    centre: tuple[float, float],
+    outer_m: float,
+    inner_m: float = 0.0,
+    sides: tuple[float, float] | None = None,
+) -> bool:
+    """Inside a cylinder (``sides`` None) or a sector clockwise between ``sides``, with an
+    optional hole of ``inner_m`` around the centre (an AAT area)."""
+    d = distance_m(centre[0], centre[1], lat, lon)
+    if not inner_m <= d <= outer_m:
+        return False
+    if sides is None or d == 0.0:
+        return True
+    return within_sides(bearing_deg(centre[0], centre[1], lat, lon), *sides)

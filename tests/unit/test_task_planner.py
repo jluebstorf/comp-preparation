@@ -399,6 +399,8 @@ def _network_json(**changes: object) -> dict[str, object]:
                     "reached_share": 0.9, "landed_out_reasons": [], "fast_start_m_msl": None,
                     "fast_start_flights": 2}],
         "danger": [{"kind": "outlanding", "lat": 42.6, "lon": 13.1, "events": 3}],
+        "aat_speed_kmh": 120.0, "aat_speed_days": 10,
+        "turn_spots": [],
     }  # fmt: skip
     data.update(changes)
     return data

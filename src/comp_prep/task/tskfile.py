@@ -43,11 +43,20 @@ def _zone(element: Element | None, name: str) -> Zone:
     kind = (element.get("type") or "").lower()
     if kind == "line":
         return Zone(LINE, _number(element, "length", name) / 2)
-    if kind == "cylinder":
-        return Zone(CYLINDER, _number(element, "radius", name))
+    if kind in ("cylinder", "matcylinder"):
+        radius = _number(element, "radius", name) if element.get("radius") else 1609.344
+        return Zone(CYLINDER, radius)  # an MAT cylinder without a radius is one mile
     radius = _number(element, "radius", name)
     if radius != radius:  # NaN: a shape without a radius
         raise TaskFileError(f"the observation zone of {name} ('{kind}') cannot be read")
+    if kind in ("sector", "annularsector"):
+        start = _number(element, "start_radial", name)
+        end = _number(element, "end_radial", name)
+        inner = _number(element, "inner_radius", name) if kind == "annularsector" else 0.0
+        if start != start or end != end or inner != inner or not 0 <= inner < radius:
+            raise TaskFileError(f"the sector of {name} has no readable sides or inner radius")
+        return Zone(SECTOR, radius, inner_radius_m=inner, start_radial_deg=start % 360.0,
+                    end_radial_deg=end % 360.0)  # fmt: skip
     return Zone(SECTOR, radius)
 
 

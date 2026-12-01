@@ -6,6 +6,8 @@ The text is checked on the page-building functions; the PDF itself is checked in
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import matplotlib.pyplot as plt
 from test_task_planner import (
     FIELDS,
@@ -78,3 +80,76 @@ def test_header_and_footer_carry_date_label_disclaimer_and_assumptions() -> None
     assert "CAUTION" in texts
     assert DISCLAIMER in texts
     assert any(t.startswith("Assumptions: Polar: LS3, 20 % worse.") for t in texts)
+
+
+# --- AAT (spec 006 AC12) ---------------------------------------------------------------------
+
+
+def _aat_option(note: str = "") -> Option:
+    from test_task_aat import _aat
+    from test_task_aat import _planner as _aat_planner
+
+    from comp_prep.task.model import CYLINDER, Zone
+
+    (option,) = _aat_planner(_aat(Zone(CYLINDER, 15000.0))).options()
+    assert option.aat is not None
+    option.aat.note = note
+    return option
+
+
+def test_aat_table_shows_plan_time_and_per_area_nearer_planned_farther() -> None:
+    from comp_prep.task.sheet import MAIN_PT, _aat_entries
+
+    option = _aat_option()
+    assert option.aat is not None
+    entries = _aat_entries(option.aat)
+    lines = _texts(entries)
+
+    assert lines[0] == "AAT plan 90 km = 0:45"
+    assert any("at 120 km/h (test); minimum time 0:30" in t for t in lines)
+    assert "Area TP" in lines
+    mains = [(t, size) for entry in entries for t, size, _, _ in entry if t.startswith(
+        ("nearer", "planned", "farther"))]  # fmt: skip
+    assert [t.split(":")[0] for t, _ in mains] == ["nearer", "planned", "farther"]
+    assert all(size >= MAIN_PT for _, size in mains)  # AC12: main lines 12 pt
+    assert mains[1][0] == "planned: by 0:23  min 1400 m"
+    assert mains[0][0].startswith("nearer: -15 km -0:07  min ")
+    assert mains[2][0].startswith("farther: +15 km +0:07  min ")
+    assert any("be here by this time after the start" in t for t in lines)
+
+
+def test_aat_note_is_in_capitals_and_marked() -> None:
+    from comp_prep.task.sheet import _aat_entries
+
+    option = _aat_option("task ends early at this speed: 9 min short")
+    assert option.aat is not None
+    lines = _texts(_aat_entries(option.aat))
+    assert any("TASK ENDS EARLY AT THIS SPEED: 9 MIN SHORT" in t for t in lines)
+
+
+def test_aat_header_says_the_planned_distance_and_time() -> None:
+    from test_task_aat import _aat
+
+    from comp_prep.task.model import CYLINDER, Zone
+
+    option = _aat_option()
+    fig = plt.figure()
+    _header(fig, _aat(Zone(CYLINDER, 15000.0)), option, 1, 1, "map", "2027-08-03")
+    texts = [t.get_text() for t in fig.texts]
+    plt.close(fig)
+    assert "AAT: planned 90 km = 0:45 at 120 km/h (minimum time 0:30)" in texts
+
+
+def test_aat_sheet_with_a_sector_area_is_written(tmp_path: Path) -> None:
+    from test_task_aat import FIELDS as AAT_FIELDS
+    from test_task_aat import Flat, _aat, _network
+    from test_task_aat import _planner as _aat_planner
+
+    from comp_prep.task.model import SECTOR, Zone
+    from comp_prep.task.sheet import write_sheet
+
+    task = _aat(Zone(SECTOR, 15000.0, start_radial_deg=0.0, end_radial_deg=180.0))
+    options = _aat_planner(task).options()
+    pdf = tmp_path / "sheet.pdf"
+    write_sheet(pdf, task, options, _network(), AAT_FIELDS, Flat(), "test", "2027-08-03")  # type: ignore[arg-type]
+    assert pdf.read_bytes().startswith(b"%PDF")

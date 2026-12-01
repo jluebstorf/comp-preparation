@@ -130,6 +130,9 @@ def _add_task_parser(commands: argparse._SubParsersAction[argparse.ArgumentParse
     task.add_argument("--inbox", type=Path, default=DATA_DIR / "inbox")
     task.add_argument("--finish-min", type=float, metavar="M_MSL",
                       help="minimum finish height from the briefing (m MSL)")  # fmt: skip
+    task.add_argument("--speed", type=float, metavar="KMH",
+                      help="AAT: your expected task speed in km/h (default: the fast 15 m "
+                      "pilots' typical past AAT speed)")  # fmt: skip
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -347,6 +350,7 @@ def run_task_command(args: argparse.Namespace) -> int:
         organisers_cup=organisers_cup(args.inbox),
         out=args.out,
         finish_min_m_msl=args.finish_min,
+        speed_kmh=args.speed,
     )
 
 

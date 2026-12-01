@@ -9,7 +9,16 @@ import pytest
 
 from comp_prep.geo.cup import turnpoint_names
 from comp_prep.task.cupfile import parse_cup_task, read_cup_task
-from comp_prep.task.model import CYLINDER, FINISH, LINE, SECTOR, START, TURN, TaskFileError
+from comp_prep.task.model import (
+    CYLINDER,
+    FINISH,
+    LINE,
+    SECTOR,
+    START,
+    SYMMETRIC,
+    TURN,
+    TaskFileError,
+)
 from comp_prep.task.tskfile import parse_tsk, read_task
 
 HEADER = "name,code,country,lat,lon,elev,style,rwdir,rwlen,freq,desc"
@@ -275,3 +284,48 @@ def test_xcsoar_minimum_finish_height_is_read(
 def test_impossible_minimum_finish_height_is_refused() -> None:
     with pytest.raises(TaskFileError, match="minimum finish height 9000 m is impossible"):
         parse_tsk(_tsk(extra=' finish_min_height="9000"'))
+
+
+# --- AAT area shapes (spec 006 AC10) ---------------------------------------------------------
+
+
+def test_cup_fixed_sector_gives_its_sides_from_direction_and_half_angle() -> None:
+    zones = [ZONES[0], "ObsZone=1,Style=0,R1=20km,A1=45,A12=90,AAT=1", ZONES[2], ZONES[3]]
+    zone = parse_cup_task(_cup(TASK_LINE, *zones)).points[1].zone
+    assert zone.kind == SECTOR and zone.radius_m == 20000
+    assert (zone.start_radial_deg, zone.end_radial_deg) == (45.0, 135.0)
+    assert zone.text() == "sector 20 km 45-135 deg"
+
+
+def test_cup_symmetric_sector_keeps_its_orientation_for_the_planner() -> None:
+    zones = [ZONES[0], "ObsZone=1,Style=1,R1=20km,A1=60,AAT=1", ZONES[2], ZONES[3]]
+    zone = parse_cup_task(_cup(TASK_LINE, *zones)).points[1].zone
+    assert zone.kind == SECTOR and zone.orientation == SYMMETRIC and zone.half_angle_deg == 60
+    assert zone.start_radial_deg is None
+
+
+def test_cup_keyhole_stays_a_plain_sector() -> None:
+    zones = [ZONES[0], "ObsZone=1,Style=1,R1=10km,A1=45,R2=500m,A2=180", ZONES[2], ZONES[3]]
+    zone = parse_cup_task(_cup(TASK_LINE, *zones)).points[1].zone
+    assert zone.kind == SECTOR and zone.orientation == "" and zone.start_radial_deg is None
+
+
+def test_xcsoar_sector_and_annular_sector_give_sides_and_hole() -> None:
+    sector = parse_tsk(_tsk(tp="Area", oz='Sector" start_radial="350" end_radial="80')).points[1]
+    assert (sector.zone.start_radial_deg, sector.zone.end_radial_deg) == (350.0, 80.0)
+    annular = parse_tsk(_tsk(tp="Area", oz='AnnularSector" inner_radius="400" start_radial="0" '
+                             'end_radial="90')).points[1]  # fmt: skip
+    assert annular.zone.inner_radius_m == 400.0 and annular.zone.end_radial_deg == 90.0
+
+
+def test_xcsoar_mat_cylinder_is_a_cylinder() -> None:
+    assert parse_tsk(_tsk(oz="MatCylinder")).points[1].zone.kind == CYLINDER
+
+
+@pytest.mark.parametrize(
+    "oz", ['Sector" start_radial="x" end_radial="80', 'AnnularSector" inner_radius="5000" '
+           'start_radial="0" end_radial="90'],
+)  # fmt: skip
+def test_xcsoar_sector_without_readable_sides_is_refused(oz: str) -> None:
+    with pytest.raises(TaskFileError):
+        parse_tsk(_tsk(tp="Area", oz=oz))

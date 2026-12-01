@@ -20,17 +20,34 @@ class TaskFileError(ValueError):
     """The task file cannot be used; the message names the problem in plain words."""
 
 
+# How a SeeYou sector is turned when the file gives no fixed direction (ObsZone Style 1-4)
+SYMMETRIC = "symmetric"
+TO_NEXT = "to next"
+TO_PREVIOUS = "to previous"
+TO_START = "to start"
+
+
 @dataclass(frozen=True)
 class Zone:
     kind: str  # LINE, CYLINDER or SECTOR
     radius_m: float  # cylinder/sector radius; for a line: half its length
+    inner_radius_m: float = 0.0  # a sector or cylinder with a hole (annular), 0 = none
+    # A sector's sides, clockwise from start to end (true bearings from the point), when known
+    start_radial_deg: float | None = None
+    end_radial_deg: float | None = None
+    # Otherwise (SeeYou styles 1-4) how it is turned, and its half angle
+    orientation: str = ""
+    half_angle_deg: float | None = None
 
     def text(self) -> str:
         if self.kind == LINE:
             return f"line {2 * self.radius_m / 1000:g} km"
         if self.kind == CYLINDER:
             return f"cylinder {self.radius_m / 1000:g} km"
-        return f"sector {self.radius_m / 1000:g} km"
+        sides = ""
+        if self.start_radial_deg is not None and self.end_radial_deg is not None:
+            sides = f" {self.start_radial_deg:.0f}-{self.end_radial_deg:.0f} deg"
+        return f"sector {self.radius_m / 1000:g} km{sides}"
 
 
 @dataclass(frozen=True)

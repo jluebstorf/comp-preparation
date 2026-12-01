@@ -12,6 +12,7 @@ The file stays under ``data/`` (other pilots' flights, ADR-0007).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -24,8 +25,9 @@ from comp_prep.routes.inputs import ClimbRow
 from comp_prep.routes.maps import Cluster, danger_group
 from comp_prep.routes.network import Area, nearest_centre
 from comp_prep.routes.routeview import MIN_OBSERVED_FLIGHTS, NO_FIELD_TRAP, RouteView
+from comp_prep.routes.turns import TurnSpot
 
-FORMAT = "comp-prep network 2"
+FORMAT = "comp-prep network 3"  # 3: AAT turn spots and typical AAT speed (spec 006 step 2)
 P90_MIN_TOPS = 10  # fewer known tops: no 90th percentile (one climb in ten needs ten climbs)
 MAX_FILE_BYTES = 50_000_000
 POSITION_DECIMALS = 4  # about 10 m: plenty for a map (cluster centres only; file stays in data/)
@@ -74,6 +76,9 @@ class Network:
     areas: dict[str, NetArea]
     routes: list[NetRoute]
     danger: list[NetDanger]
+    turn_spots: list[TurnSpot] = dataclasses.field(default_factory=list)
+    aat_speed_kmh: float | None = None  # typical past AAT speed of the fast 15 m pilots
+    aat_speed_days: int = 0
 
 
 def area_tops(
@@ -112,9 +117,23 @@ def write_network(
     tops: dict[str, tuple[float | None, float | None, int]],
     views: Sequence[RouteView],
     clusters: Sequence[Cluster],
+    turn_spots: Sequence[TurnSpot] = (),
+    aat_speed: tuple[float | None, int] = (None, 0),
 ) -> None:
     data = {
         "format": FORMAT,
+        "aat_speed_kmh": None if aat_speed[0] is None else round(aat_speed[0], 1),
+        "aat_speed_days": aat_speed[1],
+        "turn_spots": [
+            {
+                "name": t.name,
+                "lat": _r(t.lat_deg),
+                "lon": _r(t.lon_deg),
+                "flights": t.flights,
+                "days": t.days,
+            }
+            for t in turn_spots
+        ],
         "areas": [
             {
                 "name": a.name,
@@ -168,6 +187,13 @@ def _float_or_none(value: object) -> float | None:
     return float(value)
 
 
+def _finite(value: object) -> float:
+    number = _float_or_none(value)
+    if number is None:
+        raise ValueError("a position is missing")
+    return number
+
+
 def read_network(path: Path) -> Network:
     if not path.is_file():
         raise NetworkFileError(f"{path} does not exist; run comp-prep routes first")
@@ -205,6 +231,13 @@ def read_network(path: Path) -> Network:
             NetDanger(str(d["kind"]), float(d["lat"]), float(d["lon"]), int(d["events"]))
             for d in data["danger"]
         ]
+        spots = [
+            TurnSpot(str(t["name"]), _finite(t["lat"]), _finite(t["lon"]), int(t["flights"]),
+                     int(t["days"]))
+            for t in data["turn_spots"]
+        ]  # fmt: skip
+        speed = _float_or_none(data["aat_speed_kmh"])
+        speed_days = int(data["aat_speed_days"])
     except NetworkFileError:
         raise
     except (OSError, ValueError, KeyError, TypeError, IndexError) as error:
@@ -215,4 +248,4 @@ def read_network(path: Path) -> Network:
         if route.start not in areas or route.end not in areas or len(route.path) < 2:
             raise NetworkFileError(f"{path} is damaged (route {route.name}); run comp-prep "
                                    "routes again")  # fmt: skip
-    return Network(areas, routes, danger)
+    return Network(areas, routes, danger, spots, speed, speed_days)

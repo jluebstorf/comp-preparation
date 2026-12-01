@@ -18,7 +18,7 @@ from comp_prep.geo.safety import file_sha256
 from comp_prep.geo.store import _SCHEMA as GEO_SCHEMA
 from comp_prep.geo.terrain import Terrain
 from comp_prep.routes.network_file import FORMAT
-from comp_prep.task.run import AAT_LATER, organisers_cup, run_task, safe_name
+from comp_prep.task.run import organisers_cup, run_task, safe_name
 
 ROOT = Path(__file__).resolve().parents[2]
 ORIGIN = (42.45, 12.60)
@@ -35,16 +35,17 @@ def _dm(value: float, axis: str) -> str:
     return f"{d:02d}{m:06.3f}N" if axis == "lat" else f"{d:03d}{m:06.3f}E"
 
 
-def _task_file(path: Path, *, aat: bool = False, tp_km: float = 40.0) -> Path:
+def _task_file(path: Path, *, aat: bool = False, tp_km: float = 40.0,
+               aat_time: str = "03:00:00", tp_zone: str = "R1=3000m,A1=180") -> Path:  # fmt: skip
     points = {"S": _east(-3), "TP": _east(tp_km), "F": _east(-3)}
     rows = [HEADER] + [
         f'"{n}","{n}",IT,{_dm(p[0], "lat")},{_dm(p[1], "lon")},400m,1,,,,'
         for n, p in points.items()
     ]
     rows += ["-----Related Tasks-----", '"Synthetic day","","S","TP","F",""']
-    if aat:
-        rows.append("Options,TaskTime=03:00:00")
-    rows += ["ObsZone=0,Style=2,R1=5000m,A1=180,Line=1", "ObsZone=1,Style=1,R1=3000m,A1=180",
+    if aat and aat_time:
+        rows.append(f"Options,TaskTime={aat_time}")
+    rows += ["ObsZone=0,Style=2,R1=5000m,A1=180,Line=1", f"ObsZone=1,Style=1,{tp_zone}",
              "ObsZone=2,Style=3,R1=3000m,A1=180"]  # fmt: skip
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
     return path
@@ -64,6 +65,8 @@ def _network(path: Path) -> None:
                                         (areas[2], areas[1]), (areas[1], areas[0])], 1)
         ],
         "danger": [{"kind": "outlanding", "lat": _east(30)[0], "lon": _east(30)[1], "events": 3}],
+        "aat_speed_kmh": 120.0, "aat_speed_days": 10,
+        "turn_spots": [],
     }  # fmt: skip
     path.write_text(json.dumps(data), encoding="utf-8")
 
@@ -100,13 +103,13 @@ def _setup(tmp_path: Path) -> dict[str, Path]:
 
 
 def _run(paths: dict[str, Path], task: Path, cup: Path | None = None,
-         finish_min: float | None = None) -> int:  # fmt: skip
+         finish_min: float | None = None, speed: float | None = None) -> int:  # fmt: skip
     return run_task(
         task_file=task, network_path=paths["network"], flights_db=paths["flights"],
         geo_db=paths["geo"], checked_path=paths["checked"],
         safety_settings_path=ROOT / "sections" / "assumptions.toml",
         terrain_dir=paths["terrain"], organisers_cup=cup, out=paths["out"],
-        finish_min_m_msl=finish_min, today=date(2027, 8, 3),
+        finish_min_m_msl=finish_min, speed_kmh=speed, today=date(2027, 8, 3),
     )  # fmt: skip
 
 
@@ -155,11 +158,80 @@ def test_unreadable_organisers_file_is_a_warning_only(
     assert "organisers' turnpoint file could not be read" in capsys.readouterr().out
 
 
-def test_aat_is_refused_until_step_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+AAT_ZONE = "R1=15000m,A1=180,AAT=1"  # the area: 15 km around TP (40 km east): T3 inside
+
+
+def _aat(tmp_path: Path, **kw: str) -> Path:
+    return _task_file(tmp_path / "day.cup", aat=True, aat_time=kw.get("time", "00:30:00"),
+                      tp_zone=kw.get("zone", AAT_ZONE))  # fmt: skip
+
+
+def test_aat_prints_areas_speed_turns_and_writes_a_pdf(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     paths = _setup(tmp_path)
-    assert _run(paths, _task_file(tmp_path / "day.cup", aat=True)) == 2
-    assert AAT_LATER in capsys.readouterr().out
+
+    code = _run(paths, _aat(tmp_path), speed=120.0)
+
+    printed = capsys.readouterr().out
+    assert code == 0, printed
+    assert "assigned area task" in printed and "turn   TP: cylinder 15 km" in printed
+    assert "minimum time 0:30; speed 120 km/h (your speed (--speed))" in printed
+    # target 35 min at 120 km/h = 70 km (window to 100 km): turning at T3 is 86 km
+    assert "planned 86 km = 0:43 at 120 km/h (minimum time 0:30)" in printed
+    assert "planned  climb area T3" in printed and "be here by 0:22 after start" in printed
+    assert "nearer   TP 1/4 deep (computed) -15 km -0:08: 1450 m OK" in printed
+    assert "farther  TP 3/4 deep (computed) +15 km +0:07: 1450 m CAUTION" in printed
+    assert (paths["out"] / "2027-08-03-Synthetic_day.pdf").read_bytes().startswith(b"%PDF")
+
+
+def test_aat_without_a_speed_uses_the_typical_past_speed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _setup(tmp_path)
+    assert _run(paths, _aat(tmp_path)) == 0
+    assert "speed 120 km/h (typical AAT speed of the fast 15 m pilots (10 past AAT days)" in (
+        capsys.readouterr().out
+    )
+
+
+def test_aat_too_short_for_the_speed_says_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _setup(tmp_path)
+    assert _run(paths, _aat(tmp_path, time="03:00:00"), speed=120.0) == 0
+    assert "task ends early at this speed" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("kw", "speed", "message"),
+    [
+        ({"time": ""}, 120.0, "this AAT has no minimum time"),
+        ({}, 30.0, "a speed of 30 km/h is outside 50-200 km/h"),
+        ({}, 250.0, "outside 50-200 km/h"),
+        ({"zone": "Style=2,R1=15000m,A1=45,AAT=1"}, 120.0,
+         "only cylinders and sectors with known sides"),
+    ],
+)  # fmt: skip
+def test_aat_refusals_write_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], kw: dict[str, str], speed: float,
+    message: str,
+) -> None:  # fmt: skip
+    paths = _setup(tmp_path)
+    assert _run(paths, _aat(tmp_path, **kw), speed=speed) == 2
+    assert message in capsys.readouterr().out
     assert not paths["out"].exists()
+
+
+def test_aat_without_any_speed_asks_for_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    paths = _setup(tmp_path)
+    data = json.loads(paths["network"].read_text(encoding="utf-8"))
+    data["aat_speed_kmh"] = None
+    paths["network"].write_text(json.dumps(data), encoding="utf-8")
+    assert _run(paths, _aat(tmp_path)) == 2
+    assert "give your expected speed with --speed" in capsys.readouterr().out
 
 
 def test_bad_task_file_writes_nothing(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

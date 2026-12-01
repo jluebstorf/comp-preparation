@@ -41,6 +41,7 @@ import itertools
 import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -54,7 +55,11 @@ from comp_prep.routes.network import distance_to_path_m
 from comp_prep.routes.network_file import NetArea, NetRoute, Network
 from comp_prep.task.model import CYLINDER, Task, TaskPoint
 
+if TYPE_CHECKING:
+    from comp_prep.task.aat import AatPlan
+
 Point = tuple[float, float]
+LegKey = tuple[str, str, str, tuple[Point, ...]]
 
 OK = "OK"
 CAUTION = "CAUTION"
@@ -121,7 +126,7 @@ class Leg:
     via: str = ""  # turn legs: the turnpoint flown to on the way
 
     @property
-    def key(self) -> tuple[str, str, str, tuple[Point, ...]]:
+    def key(self) -> LegKey:
         return (self.start.name, self.end.name, self.route.name if self.route else "", self.path)
 
     @property
@@ -147,6 +152,18 @@ class Stretch:
 
 
 @dataclass
+class LegCache:
+    """Heights and labels of legs already worked out, shared by planners of one task sheet (an
+    AAT tries many turn combinations whose legs are mostly the same). A leg's heights and label
+    depend only on its path, ends and whether it is the final glide, never on the turnpoints."""
+
+    results: dict[tuple[LegKey, bool], tuple[RouteHeights, str, tuple[str, ...]]] = field(
+        default_factory=dict
+    )
+    labels: dict[tuple[LegKey, bool], str] = field(default_factory=dict)
+
+
+@dataclass
 class Option:
     role: str
     legs: list[LegResult]
@@ -154,6 +171,7 @@ class Option:
     few_fields_km: float = 20.0
     also_safest: bool = False  # the safest search found this same way (no safer one exists)
     finish_note: str = ""  # how the final glide treats the minimum finish height
+    aat: AatPlan | None = None  # assigned area task: the turns and times (spec 006 step 2)
 
     @property
     def title(self) -> str:
@@ -207,6 +225,7 @@ class Planner:
         terrain: Terrain,
         safety: SafetySettings,
         settings: PlanSettings | None = None,
+        cache: LegCache | None = None,
     ) -> None:
         self.task = task
         self.network = network
@@ -221,8 +240,7 @@ class Planner:
         self.areas = {
             name: Node("area", name, a.lat_deg, a.lon_deg) for name, a in network.areas.items()
         }
-        self._results: dict[tuple[str, str, str, tuple[Point, ...]], LegResult] = {}
-        self._labels: dict[tuple[str, str, str, tuple[Point, ...]], str] = {}
+        self.cache = cache or LegCache()
         self._max_fast = max((r.fast_flights for r in network.routes), default=1) or 1
         self.finish_min_m_msl, self.finish_note = self._finish_minimum()
 
@@ -304,25 +322,26 @@ class Planner:
 
     # --- heights and labels ---------------------------------------------------------------
     def result(self, leg: Leg) -> LegResult:
-        cached = self._results.get(leg.key)
-        if cached is not None:
-            return cached
-        heights = self._heights(leg, with_return=True)
-        label, reasons = self._label(leg, heights)
-        found = LegResult(leg, heights, label, reasons)
-        self._results[leg.key] = found
-        return found
+        key = (leg.key, leg.final)
+        cached = self.cache.results.get(key)
+        if cached is None:
+            heights = self._heights(leg, with_return=True)
+            label, reasons = self._label(leg, heights)
+            cached = (heights, label, reasons)
+            self.cache.results[key] = cached
+        return LegResult(leg, *cached)
 
     def label(self, leg: Leg) -> str:
         """The leg's label from its commit height alone (no point of no return: fast)."""
-        cached = self._labels.get(leg.key)
+        key = (leg.key, leg.final)
+        cached = self.cache.labels.get(key)
         if cached is None:
-            full = self._results.get(leg.key)
+            full = self.cache.results.get(key)
             if full is not None:
-                cached = full.label
+                cached = full[1]
             else:
                 cached = self._label(leg, self._heights(leg, with_return=False))[0]
-            self._labels[leg.key] = cached
+            self.cache.labels[key] = cached
         return cached
 
     def _heights(self, leg: Leg, *, with_return: bool) -> RouteHeights:
@@ -414,14 +433,14 @@ class Planner:
                     heapq.heappush(queue, (nd, next(counter), nxt))
         return None
 
-    def _base_cost(self, leg: Leg) -> float:
+    def base_cost(self, leg: Leg) -> float:
         km = leg.length_m / 1000.0
         if leg.route is None:
             return km * self.settings.gap_factor
         share = min(1.0, leg.route.fast_flights / self._max_fast)
         return km * (1.0 - self.settings.popularity_bonus * share)
 
-    def _option(self, role: str, legs: list[Leg]) -> Option:
+    def option(self, role: str, legs: list[Leg]) -> Option:
         option = Option(role, [self.result(leg) for leg in legs],
                         few_fields_km=self.settings.few_fields_km,
                         finish_note=self.finish_note)  # fmt: skip
@@ -430,32 +449,36 @@ class Planner:
 
     def options(self) -> list[Option]:
         found: list[Option] = []
-        fast = self.search(self._base_cost)
+        fast = self.search(self.base_cost)
         if fast is None:
             return []
-        found.append(self._option(FAST, fast))
-
-        def safe_cost(leg: Leg) -> float:
-            base = self._base_cost(leg)
-            label = self.label(leg)
-            if label == UNSAFE:
-                return base * self.settings.unsafe_factor
-            if label == CAUTION:
-                return base * self.settings.caution_factor
-            return base
-
-        safest = self.search(safe_cost)
+        found.append(self.option(FAST, fast))
+        safest = self.search(self.safe_cost)
         if safest is not None:
-            found.append(self._option(SAFEST, safest))
-        used = {leg.key for leg in fast}
-
-        def alternative_cost(leg: Leg) -> float:
-            factor = self.settings.alternative_factor if leg.key in used else 1.0
-            return self._base_cost(leg) * factor
-
-        alternative = self.search(alternative_cost)
+            found.append(self.option(SAFEST, safest))
+        alternative = self.search(self.alternative_cost({leg.key for leg in fast}))
         if alternative is not None:
-            found.append(self._option(ALTERNATIVE, alternative))
+            found.append(self.option(ALTERNATIVE, alternative))
+        return self.merge(found)
+
+    def safe_cost(self, leg: Leg) -> float:
+        base = self.base_cost(leg)
+        label = self.label(leg)
+        if label == UNSAFE:
+            return base * self.settings.unsafe_factor
+        if label == CAUTION:
+            return base * self.settings.caution_factor
+        return base
+
+    def alternative_cost(self, used: set[LegKey]) -> Callable[[Leg], float]:
+        def cost(leg: Leg) -> float:
+            factor = self.settings.alternative_factor if leg.key in used else 1.0
+            return self.base_cost(leg) * factor
+
+        return cost
+
+    def merge(self, found: list[Option]) -> list[Option]:
+        """Options in the order fast, safest, alternative; nearly the same ways count as one."""
         kept: list[Option] = []
         for option in found:
             twin = next((other for other in kept if self.same(option, other)), None)

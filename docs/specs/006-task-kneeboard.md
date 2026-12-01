@@ -4,7 +4,7 @@
   calculates at least one good route, maybe 2 or more and then shows the critical parts of the
   task, like which heights where"); takes over B-019 (task briefing sheet) and the route part of
   B-030 (pre-flight planner)
-- **Status**: Confirmed by the PO (2026-12-01); step 1 built 2026-12-01; step 2a (AC10-AC13) confirmed by the PO 2026-12-01
+- **Status**: Confirmed by the PO (2026-12-01); step 1 built 2026-12-01; step 2a (AC10-AC13) confirmed by the PO 2026-12-01, built 2026-12-01
 - **Size**: XL, built in steps, each one useful on its own:
   - **Step 1 – racing tasks**: task file in, route options, critical points, safety labels,
     printable and phone-readable PDF.
@@ -127,7 +127,7 @@ comes from the spec 004 engine exactly as in step 1.
     then the tool reads every area with its full shape (cylinder radius; for a sector both
     sides and the radius) and the minimum time, and prints them with the speed it uses.
     Without `--speed` it uses the **typical AAT speed of the fast 15 m pilots** from past
-    results (median of each past AAT day's top-5 speeds, now about 124 km/h) and says so.
+    results (median of each past AAT day's top-5 speeds, now 121 km/h from 24 past AAT days) and says so.
     Unhappy paths: an AAT without a minimum time, a speed outside 50-200 km/h, or an area shape
     it cannot read → a plain error naming the problem; nothing is drawn.
 11. **AC11 – Where to turn (turn suggestions)**
@@ -253,6 +253,60 @@ comes from the spec 004 engine exactly as in step 1.
   the map (C / U for the label); the file name and header carry the date the sheet was made.
 - **Speed**: 13-23 s per past racing task on the PO's Mac (11 tasks).
 
+## How step 2a reads the rules (built 2026-12-01)
+- **Data**: `comp-prep routes` now writes `network.json` format 3 with the fast pilots' **turn
+  spots** (each past AAT turn = the fix inside the area, after the start and the turn before,
+  that makes the longest way from the previous turn to the next area's centre, as the scorer
+  picks it; turns of 2+ fast flights within 3 km of the busiest one form a spot, its position
+  their mean; 74 spots from 482 turns) and the **typical AAT speed** (median over past AAT days
+  of each day's top-5 15 m speeds: 121 km/h from 24 days). No flight ids or names.
+- **Areas**: cylinders, sectors with both sides (SeeYou Style 0 with A12, XCSoar Sector /
+  AnnularSector with an inner radius) and SeeYou symmetric sectors (opened away from both
+  legs). Other shapes (lines, keyholes, sectors turned "to next / previous / start") are refused
+  with a plain message.
+- **Turn choices**: climb areas inside, turn spots inside, depth points at 0, 1/4, 1/2, 3/4 and
+  full depth along the line away from both legs (a sector: along its middle). A known route
+  "turns" at a choice when it passes within its distance to the area's edge, at least 500 m and
+  at most 3 km (so it really is inside the area); otherwise the plan flies through the choice
+  (computed, dashed).
+- **Fitting the time**: every combination of choices (thinned to 400,000 if needed, busiest
+  places and depth points kept) gets its planned distance (start, turns, finish centre to
+  centre). On target = planned time from minimum time + 5 min to 15 min above that. The six on
+  target built most on flown places (turn spots, then climb areas with routes, other climb
+  areas, depth points) are planned with the step 1 planner, each turn a small cylinder; options
+  are picked over all six (most flown by fast pilots, safest, alternative) and merged as in step
+  1. The heights are exactly the step 1 engine's: a test checks the AAT legs against a racing
+  task with the same turns.
+- **Shorten / extend**: per area the nearer and farther choice that changes the planned time by
+  at least 5 min (the smallest such change), planned again with the other turns kept; the row
+  shows km and minutes, the highest commit height of the legs into and out of the turn, and the
+  worst label of those legs with its reasons. "Be here by" = planned distance from the start to
+  the turn / speed.
+- **Sheet**: header line with the planned distance and time; the map draws the areas (sectors as
+  wedges), a star at each planned turn and open diamonds at the nearer / farther choices; the
+  table pages start with the AAT plan and one block per area (main lines 12 pt).
+- **Speed**: 24-48 s per past AAT task on the PO's Mac (5 tasks with 4-6 areas).
+
+## Check against the past (AC13, 2026-12-01)
+Five past AAT tasks of the corsa class, rebuilt from the catalogue, each planned with that day's
+real top-5 speed. "Turn distance" = how far option 1's turn is from the fast pilots' turns in
+each area (median, in task order).
+
+| Task | Speed (top 5) | Fast pilots | Planned km (option 1) | Fast pilots flew km (median) | Turn distance per area, km | Option 1 label |
+|---|---|---|---|---|---|---|
+| 2025-08-07 T4 | 134 km/h | 4 | 393 | 404 | 6, 1, 12, 11 | UNSAFE |
+| 2025-08-09 T6 | 123 km/h | 4 | 381 | 394 | 2, 2, 10, 1, 6, 1 | UNSAFE |
+| 2026-08-06 T2 | 141 km/h | 7 | 393 | 394 | 10, 5, 7, 2 | UNSAFE |
+| 2026-08-11 T7 | 154 km/h | 7 | 437 | 452 | 5, 0, 6, 2, 12, 3 | UNSAFE |
+| 2026-08-18 T1 | 124 km/h | 5 | 342 | 367 | 19, 8, 6, 5, 12 | CAUTION |
+
+Reading: at the day's real speed the plan's distance is 0-7 % shorter than what the fast pilots
+flew (they finish a little after the minimum time, the plan aims at +5 min), and most planned
+turns lie within about 10 km of where the fast pilots turned; a few areas differ by 12-19 km
+(the plan prefers a turn spot or climb area with known routes; the fast pilots went elsewhere
+that day). Most options are UNSAFE for the same reasons as in step 1 (few checked fields, high
+commit heights on a few routes); B-034 helps here too.
+
 ## Check against the past (AC9, 2026-12-01)
 Five past racing tasks of the corsa class (the 15 m pilots), turnpoints and zones from the
 catalogue. "Near" = within 5 km.
@@ -284,3 +338,7 @@ commit height on routes like R104 (L'Aquila) and R75 that only 1 climb in 10 rea
 | AC7 | `test_task_run.py::test_command_prints_the_task_and_options_and_writes_one_pdf` (dated name), `test_task_sheet.py` (label words, reasons, computed marks, date, disclaimer, assumptions); layout checked by eye on real tasks (map and table pages) | ✅ |
 | AC8 | `test_task_run.py` (missing / older network, changed checked list, unreadable database, missing terrain and wind, AAT refused, output folder guard); 13-23 s on real tasks | ✅ |
 | AC9 | table above (script run on the PO's Mac, not a unit test: needs the real flights) | ✅ |
+| AC10 | `test_task_run.py::test_aat_prints_areas_speed_turns_and_writes_a_pdf`, `test_aat_without_a_speed_uses_the_typical_past_speed`, `test_aat_refusals_write_nothing` (no minimum time, speed outside 50-200, unreadable area), `test_aat_without_any_speed_asks_for_one`; `test_task_file.py` (fixed / symmetric sectors, keyhole, XCSoar Sector / AnnularSector / MatCylinder, refusals); `test_task_aat.py` (areas: depth line, sector sides, symmetric sector, refusals, room to the edge); `test_routes_turns.py::test_typical_aat_speed_*`, `test_network_file_keeps_turn_spots_and_speed_without_flight_ids` | ✅ |
+| AC11 | `test_task_aat.py::test_turn_choices_are_climb_areas_turn_spots_and_depth_points`, `test_fit_prefers_flown_places_among_the_turns_on_target`, `test_fit_says_when_the_task_ends_early_or_late`, `test_planned_distance_is_centre_to_turn_to_centre`, `test_aat_turns_at_a_climb_area_and_its_heights_are_the_racing_planner_heights` (oracle 1400 m), `test_a_faster_speed_plans_deeper_turns_never_other_heights`; `test_routes_turns.py` (turn = deepest fix, order, start, sector sides, spots, only fast flights); `test_task_run.py::test_aat_too_short_for_the_speed_says_so` | ✅ |
+| AC12 | `test_task_aat.py::test_planned_row_says_when_to_be_at_the_turn` (oracle 0:23), `test_nearer_and_farther_change_the_time_by_at_least_five_minutes`, `test_small_area_has_no_nearer_or_farther_turn`; `test_task_sheet.py::test_aat_table_shows_plan_time_and_per_area_nearer_planned_farther` (12 pt), `test_aat_note_is_in_capitals_and_marked`, `test_aat_header_says_the_planned_distance_and_time`, `test_aat_sheet_with_a_sector_area_is_written`; map marks checked by eye on a real task | ✅ |
+| AC13 | table "Check against the past (AC13)" (script run on the PO's Mac) | ✅ |

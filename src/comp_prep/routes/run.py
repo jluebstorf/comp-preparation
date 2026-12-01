@@ -27,7 +27,7 @@ from comp_prep.routes.flight import (
 )
 from comp_prep.routes.grid import Cell, Grid
 from comp_prep.routes.hops import Hop
-from comp_prep.routes.inputs import ClimbRow, read_flights
+from comp_prep.routes.inputs import ClimbRow, FlightInput, read_flights
 from comp_prep.routes.maps import (
     clusters,
     drop_home_landings,
@@ -42,6 +42,16 @@ from comp_prep.routes.network_file import area_tops, write_network
 from comp_prep.routes.output import Maps, write_csvs, write_kml, write_routes_csv
 from comp_prep.routes.routeview import route_view
 from comp_prep.routes.settings import SettingsError, read_settings
+from comp_prep.routes.turns import (
+    SPOT_MIN_FLIGHTS,
+    SPOT_WITHIN_M,
+    PastTask,
+    TaskKey,
+    flight_turns,
+    read_aat_tasks,
+    turn_spots,
+    typical_aat_speed_kmh,
+)
 
 LOG_MISSING = "log file missing"
 UNREADABLE_LOG = "unreadable log"
@@ -60,6 +70,20 @@ def open_log(inbox: Path, file: str) -> tuple[str, Track | None]:
         return "", read_track(path)
     except IgcError:
         return UNREADABLE_LOG, None
+
+
+def _aat_turns(
+    flight: FlightInput, track: Track, tasks: dict[TaskKey, PastTask]
+) -> list[tuple[float, float, str, str]]:
+    """A fast flight's turns in the areas of its past AAT (spec 006 AC11), else nothing."""
+    if not flight.fast or flight.start_utc_s is None:
+        return []
+    for key in flight.tasks:
+        task = tasks.get(key)
+        if task is not None:
+            return [(lat, lon, flight.flight_id, flight.day.isoformat())
+                    for lat, lon in flight_turns(track, flight.start_utc_s, task)]  # fmt: skip
+    return []
 
 
 def run_routes(
@@ -93,6 +117,8 @@ def run_routes(
             return 2
     try:
         flights = read_flights(flights_db, catalogue_db, settings.fast_divisor)
+        aat_tasks = read_aat_tasks(catalogue_db)
+        aat_speed = typical_aat_speed_kmh(catalogue_db)
     except duckdb.Error as error:
         print(f"Cannot make the maps: the flight or catalogue database cannot be read "
               f"({type(error).__name__}). Close other comp-prep runs, or run comp-prep catalogue "
@@ -127,6 +153,7 @@ def run_routes(
     events: list[Event] = []
     low_points: list[LowPoint] = []
     hops: list[Hop] = []
+    turns: list[tuple[float, float, str, str]] = []
     takeoffs: list[str | None] = []
     skipped: Counter[str] = Counter()
     first_error = ""
@@ -148,6 +175,7 @@ def run_routes(
             first_error = first_error or f"{type(error).__name__}: {error}"
             continue
         traffic[flight.flight_id] = result.traffic
+        turns.extend(_aat_turns(flight, track, aat_tasks))
         climbs.extend(
             (flight.flight_id, c, flight.start_utc_s) for c in result.climbs_after_release
         )
@@ -184,6 +212,7 @@ def run_routes(
         areas, hops, [e for e in events if is_failure(e)], settings, climbs_by_flight
     )
     no_start = sum(1 for f in flights if f.flight_id in traffic and f.start_utc_s is None)
+    spots = turn_spots(turns, SPOT_WITHIN_M, SPOT_MIN_FLIGHTS)
     views = []
     for route in network:
         heights = route_heights(route.path, fields, ratio=glide.ratio, terrain=terrain,
@@ -230,6 +259,10 @@ def run_routes(
                      "(run comp-prep geo)")  # fmt: skip
     if not wind.from_data:
         lines.append(f"  - WARNING: headwind is only the minimum ({wind.note})")
+    speed_text = (f"{aat_speed[0]:.0f} km/h from {aat_speed[1]} past AAT days"
+                  if aat_speed[0] is not None else "unknown (no past AAT results)")  # fmt: skip
+    lines.append(f"AAT: {len(spots)} turn spots of fast pilots ({len(turns)} turns); typical "
+                 f"speed {speed_text}")  # fmt: skip
     lines.append(f"Danger clusters (within {settings.cluster_m / 1000:g} km): {len(found)}; "
                  f"single events: {len(single)}")  # fmt: skip
     maps = Maps(
@@ -257,7 +290,8 @@ def run_routes(
         write_csvs(maps, grid, out)
         write_routes_csv(maps, out / "routes.csv")
         write_network(out / "network.json", areas,
-                      area_tops(areas, on_task, settings.area_radius_m), views, found)  # fmt: skip
+                      area_tops(areas, on_task, settings.area_radius_m), views, found,
+                      spots, aat_speed)  # fmt: skip
         (out / "summary.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as error:
         print(f"Could not write the maps to {out} ({error}); the files there may be mixed old "

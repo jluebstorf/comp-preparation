@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 import textwrap
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import matplotlib
@@ -17,15 +17,17 @@ matplotlib.use("Agg")  # no screen needed; must come before pyplot
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.colors import LightSource
 from matplotlib.figure import Figure
-from matplotlib.patches import Circle
+from matplotlib.patches import Circle, Wedge
 
 from comp_prep.geo.safety import CHECKED_BY_PO, SafeLandable
 from comp_prep.geo.terrain import ATTRIBUTION, Terrain
 from comp_prep.routes.network import distance_to_path_m
 from comp_prep.routes.network_file import Network
+from comp_prep.task.aat import PLANNED, AatPlan, TurnRow, hm
 from comp_prep.task.critical import (
     COMMIT,
     FEW_FIELDS,
@@ -37,7 +39,7 @@ from comp_prep.task.critical import (
     CriticalPoint,
     critical_points,
 )
-from comp_prep.task.model import CYLINDER, LINE, Task
+from comp_prep.task.model import CYLINDER, LINE, SECTOR, Task
 from comp_prep.task.planner import CAUTION, NO_ROUTE_DATA, OK, UNSAFE, Option, where
 
 A5_IN = (5.83, 8.27)
@@ -106,6 +108,11 @@ def _header(
     )  # fmt: skip
     fig.text(0.96, 0.935, f"{option.length_m / 1000:.0f} km, {option.known_share * 100:.0f} % on "
              "known routes", fontsize=7.5, va="top", ha="right")  # fmt: skip
+    if option.aat is not None:
+        plan = option.aat
+        fig.text(0.04, 0.935, f"AAT: planned {plan.planned_m / 1000:.0f} km = {hm(plan.planned_s)}"
+                 f" at {plan.speed_kmh:.0f} km/h (minimum time {hm(plan.min_time_s)})",
+                 fontsize=7.5, weight="bold", va="top")  # fmt: skip
 
 
 def _footer(fig: Figure, assumptions: str) -> None:
@@ -147,7 +154,16 @@ def _map_page(
     for tp in task.points:
         x, y = xy(tp.lat_deg, tp.lon_deg)
         r = tp.zone.radius_m / M_PER_DEG
-        if tp.zone.kind == CYLINDER or (tp.zone.kind != LINE and tp.role != "start"):
+        zone = tp.zone
+        if (
+            zone.kind == SECTOR
+            and zone.start_radial_deg is not None
+            and (zone.end_radial_deg is not None)
+        ):  # bearings clockwise from north -> angles anticlockwise from east
+            ax.add_patch(Wedge((x, y), r, 90 - zone.end_radial_deg, 90 - zone.start_radial_deg,
+                               width=r - zone.inner_radius_m / M_PER_DEG, fill=False,
+                               color="black", lw=0.6, zorder=2))  # fmt: skip
+        elif zone.kind == CYLINDER or (zone.kind != LINE and tp.role != "start"):
             ax.add_patch(Circle((x, y), r, fill=False, color="black", lw=0.6, zorder=2))
         ax.plot(x, y, marker="^" if tp.role == "start" else "s" if tp.role == "finish" else "o",
                 ms=4, color="black", zorder=3)  # fmt: skip
@@ -178,6 +194,8 @@ def _map_page(
         lx, ly = zip(*(xy(*p) for p in result.leg.path), strict=True)
         ax.plot(lx, ly, color=colour, lw=2.0, ls="-" if result.leg.route else (0, (5, 2.5)),
                 zorder=5, solid_capstyle="round")  # fmt: skip
+    if option.aat is not None:
+        _turn_marks(ax, option.aat, xy)
     # numbers
     for p in points:
         x, y = xy(p.lat_deg, p.lon_deg)
@@ -236,6 +254,69 @@ def _map_page(
 
 
 Entry = list[tuple[str, float, str, str]]  # lines: (text, size, weight, colour)
+
+
+def _turn_marks(ax: Axes, plan: AatPlan, xy: Callable[[float, float], tuple[float, float]]
+                ) -> None:  # fmt: skip
+    """The planned turn in each area (star) and the nearer / farther choices (open diamonds)."""
+    for area in plan.areas:
+        for row in area.rows:
+            x, y = xy(*row.choice.point)
+            if row.role == PLANNED:
+                ax.plot(x, y, marker="*", ms=10, color="black", mec="white", mew=0.5, zorder=7)
+                continue
+            ax.plot(x, y, marker="D", ms=4.5, mfc="white", mec="black", mew=0.9, zorder=7)
+            ax.annotate(f"{row.role} {hm(row.delta_s, signed=True)}", (x, y), xytext=(4, -3),
+                        textcoords="offset points", fontsize=5, weight="bold", zorder=7,
+                        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.7,
+                              "pad": 0.3})  # fmt: skip
+
+
+def _row_height(row: TurnRow) -> str:
+    if row.no_field:
+        return "NO FIELD"
+    return f"min {row.commit_m_msl:.0f} m" if row.commit_m_msl is not None else ""
+
+
+def _aat_entries(plan: AatPlan) -> list[Entry]:
+    """AC12: the plan against the time, then per area nearer / planned / farther."""
+    head: Entry = [
+        (
+            f"AAT plan {plan.planned_m / 1000:.0f} km = {hm(plan.planned_s)}",
+            MAIN_PT,
+            "bold",
+            "black",
+        ),
+    ]
+    explained = (f"at {plan.speed_kmh:.0f} km/h ({plan.speed_note}); minimum time "
+                 f"{hm(plan.min_time_s)}; times = planned distance / speed. min = the highest "
+                 "commit height of the legs into and out of the turn.")  # fmt: skip
+    head.extend(("    " + line, DETAIL_PT, "normal", "#333333")
+                for line in textwrap.wrap(explained, 86))  # fmt: skip
+    if plan.note:
+        head.extend(("    " + line, DETAIL_PT, "bold", LABEL_COLOUR[UNSAFE])
+                    for line in textwrap.wrap(plan.note.upper(), 70))  # fmt: skip
+    head.append(("", 4, "normal", "black"))
+    entries = [head]
+    for area in plan.areas:
+        entry: Entry = [(f"Area {area.area.name}", 10, "bold", "black")]
+        for row in area.rows:
+            colour = "black" if row.label == OK else LABEL_COLOUR[row.label]
+            word = "" if row.label == OK else f"  {row.label}"
+            delta = f"{row.delta_m / 1000:+.0f} km {hm(row.delta_s, signed=True)}"
+            change = f"by {hm(row.be_here_s or 0)}" if row.role == PLANNED else delta
+            entry.append((f"{row.role}: {change}  {_row_height(row)}{word}", MAIN_PT, "bold",
+                          colour))  # fmt: skip
+            detail = row.choice.text + (", be here by this time after the start"
+                                        if row.role == PLANNED else "")  # fmt: skip
+            entry.extend(("    " + line, DETAIL_PT, "normal", "#333333")
+                         for line in textwrap.wrap(detail, 86))  # fmt: skip
+            for reason in row.reasons if row.label != OK else ():
+                entry.extend(("    " + line, DETAIL_PT, "bold", colour)
+                             for line in textwrap.wrap(f"{row.label}: {reason}", 70))  # fmt: skip
+        entry.append(("", 4, "normal", "black"))
+        entries.append(entry)
+    return entries
 
 
 def _summary(option: Option) -> Entry:
@@ -317,7 +398,8 @@ def _table_pages(
     pages: list[Entry] = [[]]
     used = 0.0
     room = 0.80 * A5_IN[1] * 72  # points of height for the table
-    for entry in [_summary(option), *_entries(points)]:
+    aat = _aat_entries(option.aat) if option.aat is not None else []
+    for entry in [*aat, _summary(option), *_entries(points)]:
         height = sum(size * 1.3 for _, size, _, _ in entry)
         if used + height > room and pages[-1]:  # an entry is never split over two pages
             pages.append([])

@@ -15,6 +15,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
   (commit heights, points of no return, traps, stretches with few fields, final glide). Parts
   with no route data get a computed height, marked as such (ADR-0013). AAT comes in step 2.
 - `comp-prep routes` also writes `data/routes/network.json` for `comp-prep task`.
+- `comp-prep task` plans assigned area tasks (spec 006, step 2a): it suggests where to turn in
+  each area - at climb areas, at the places where the fast pilots turned in past AATs, or at
+  depth points - so that the task takes the minimum time + 5 minutes at your speed
+  (`--speed 120`, default the fast pilots' typical past AAT speed, now 121 km/h). Per area the
+  sheet shows a nearer and a farther turn with the minutes they save or add, their commit height
+  and safety label, and when to be at the planned turn. The speed never changes a height.
+  Ridge stretches come later (B-047).
 
 ### Changed
 - Routes map in Google Earth: one label per climb area lists every route from there with its

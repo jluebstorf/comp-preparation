@@ -55,6 +55,7 @@ class FlightInput:
     climbs: list[ClimbRow] = field(default_factory=list)
     glides: list[tuple[float, float]] = field(default_factory=list)  # (start, end) UTC s
     engine: list[EngineRow] = field(default_factory=list)
+    tasks: list[tuple[str, str, int]] = field(default_factory=list)  # contest, class, task
 
 
 def local_text_to_utc_s(text: str | None) -> float | None:
@@ -114,7 +115,8 @@ def read_flights(flights_db: Path, catalogue_db: Path, fast_divisor: int) -> lis
             for r in rows
         }
         results = con.execute(
-            "SELECT r.flight_id, r.day, r.class_slug, r.status, r.speed_kmh, r.start_time "
+            "SELECT r.flight_id, r.day, r.class_slug, r.status, r.speed_kmh, r.start_time, "
+            "r.contest_slug, r.task_number "
             "FROM cat.results r JOIN flights f USING (flight_id) WHERE f.wingspan_m = ?",
             [WINGSPAN_M],
         ).fetchall()
@@ -136,10 +138,12 @@ def read_flights(flights_db: Path, catalogue_db: Path, fast_divisor: int) -> lis
             [WINGSPAN_M],
         ).fetchall()
     finishers = []
-    for fid, day, class_slug, status, speed, start_time in results:
+    for fid, day, class_slug, status, speed, start_time, contest, number in results:
         flight = flights.get(str(fid))
         if flight is None:
             continue
+        if contest is not None and number is not None:
+            flight.tasks.append((str(contest), str(class_slug), int(number)))
         if status == "finished":
             flight.finished = True
             if _num(speed) is not None and speed > 0:
