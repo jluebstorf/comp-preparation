@@ -4,12 +4,13 @@
   calculates at least one good route, maybe 2 or more and then shows the critical parts of the
   task, like which heights where"); takes over B-019 (task briefing sheet) and the route part of
   B-030 (pre-flight planner)
-- **Status**: Confirmed by the PO (2026-12-01); step 1 built 2026-12-01
+- **Status**: Confirmed by the PO (2026-12-01); step 1 built 2026-12-01; step 2a (AC10-AC13) confirmed by the PO 2026-12-01
 - **Size**: XL, built in steps, each one useful on its own:
   - **Step 1 – racing tasks**: task file in, route options, critical points, safety labels,
     printable and phone-readable PDF.
   - **Step 2 – assigned area tasks (AAT)**: where to turn in each area, then as step 1
-    (PO: "AAT will be very important").
+    (PO: "AAT will be very important"). **2a**: turn choices at climb areas, the fast pilots'
+    past turn spots and depth points; **2b** (B-047, own spec): ridge stretches.
   - Later (not in this spec): weather (wind and lee B-037, cloudbase B-030).
 
 ## Summary (plain language)
@@ -112,16 +113,55 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
    compared with what the fast pilots actually flew that day. The comparison is written to this
    spec before step 1 is called done. It is a plausibility check, not a pass/fail target.
 
-## Acceptance criteria – step 2 (AAT), detailed before step 2 starts
-10. **AC10 – Turn suggestions in AAT areas**
-    Given an AAT task with its areas and minimum time,
-    the tool suggests where to turn in each area: at known climb areas inside it, so that the
-    whole task fits the minimum time at the fast pilots' typical speed on those routes (from
-    spec 005), with at most three options as in AC2; everything in AC3-AC8 applies.
-11. **AC11 – Shorten and extend**
-    The sheet shows, per area, the nearer and farther turn choices, so that the PO can shorten
-    or extend in the air, each with its commit height.
-    (Exact rules agreed with the PO before building step 2.)
+## Acceptance criteria – step 2a (AAT) (confirmed by the PO 2026-12-01)
+Words used: an **area** is an AAT turn area (a cylinder, or a sector with two sides, as the task
+file says); a **turn choice** is a place in an area where the plan turns; the **planned
+distance** is the task distance through the chosen turns (start, each turn, finish, centre to
+turn to centre, as the organisers measure it); the **planned time** is planned distance ÷ speed.
+The speed is used only for distance and time, **never for any height**: every height still
+comes from the spec 004 engine exactly as in step 1.
+
+10. **AC10 – Read AAT tasks and the day's speed**
+    Given an AAT task file (`.cup` with areas and a task time, or `.tsk` of type AAT),
+    when the PO runs `comp-prep task <file> [--speed <km/h>]`,
+    then the tool reads every area with its full shape (cylinder radius; for a sector both
+    sides and the radius) and the minimum time, and prints them with the speed it uses.
+    Without `--speed` it uses the **typical AAT speed of the fast 15 m pilots** from past
+    results (median of each past AAT day's top-5 speeds, now about 124 km/h) and says so.
+    Unhappy paths: an AAT without a minimum time, a speed outside 50-200 km/h, or an area shape
+    it cannot read → a plain error naming the problem; nothing is drawn.
+11. **AC11 – Where to turn (turn suggestions)**
+    Given the areas, the speed and the routes,
+    then the turn choices in each area are (PO 2026-12-01: "we shouldn't only turn on climbs"):
+    - the **known climb areas** inside it;
+    - **where the fast pilots turned** on past AAT days, inside today's area (spots used by at
+      least 2 fast flights, within 3 km of each other; often the end of a ridge or a valley),
+      with how many flights turned there;
+    - **depth points**: the area's nearest point to the route and the points at ¼, ½, ¾ and
+      full depth along the line away from the previous and next turnpoints (inside the sector
+      for a sector area), marked "computed" (heights as in D1).
+    A turn choice that is not a climb area is reached and left by known routes where they pass
+    within 3 km, otherwise by computed legs (dashed, "no route data"). The plan aims at a planned time of **minimum
+    time + 5 minutes** (target): of all combinations of turn choices, an option uses one whose
+    planned time is at or above the target and as close to it as possible (up to 15 minutes
+    above counts as on target). Options are built as in AC2/AC3 (most flown by fast pilots,
+    safest, alternative; at most three; 80 % overlap = one); everything in AC4-AC8 applies.
+    If even the farthest turn choices are too short, the sheet says "**task ends early at this
+    speed**: X min short - turn deeper than the known climb areas"; if even the nearest are too
+    long, it says "**you finish late at this speed** even with the nearest turns".
+12. **AC12 – Shorten and extend in the air**
+    For each option the sheet has, per area, a small table with three rows - **nearer,
+    planned, farther** (only those that exist): the climb area's name, how many km and minutes
+    it adds or saves against the plan, its commit height and its safety label (an UNSAFE deep
+    turn is shown, labelled, with its reasons). Below the plan's row: "**be here by h:mm after
+    start** to finish on time" (planned distance to this turn ÷ speed). The numbers stay
+    readable at A5 (main lines 12 pt) and in black and white.
+13. **AC13 – Checked against the past**
+    For 5 past AAT tasks of the 15 m class (chosen by the agent, listed in this spec), with
+    each day's actual top-5 speed, the tool's suggested turns are compared with where the fast
+    pilots actually turned (distance in km per area) and its planned distance with what they
+    flew. Written to this spec before step 2 is called done; a plausibility check, not a
+    pass/fail target.
 
 ## Out of scope (for now)
 - Weather: wind and lee (B-037), cloudbase and forecast (B-030), day type (B-010).
@@ -163,8 +203,19 @@ see it, but it is **clearly marked UNSAFE with the reason** (PO, 2026-12-01).
 - **D1 – Gaps without route data**: PO, 2026-12-01: computed (option B): the spec 004 engine
   along the straight line of the gap, labelled "computed, no flights" (ADR-0013).
 
+- PO, 2026-12-01 (step 2 rules, took the agent's suggestions): speed from `--speed`, default
+  the fast pilots' typical past AAT speed; aim at minimum time + 5 min; turns only at known
+  climb areas inside an area, else at its nearest point (no area centre); per area nearer /
+  planned / farther with "be here by" times; check against 5 past AAT tasks.
+- PO, 2026-12-01 (after "we shouldn't only turn on climbs; ridges can extend the route for
+  free"): ridge lift is not calculated so far (only circling counts as a climb; heights assume
+  no lift). Split: **step 2a** = AAT with wider turn choices (climb areas, the fast pilots' past
+  turn spots, depth points), no ridges; **step 2b** = ridge stretches from the flights (B-047)
+  as faster legs and turn choices, own small spec; never as height credit.
+
 ## Open questions (for the PO)
 - None for step 1.
+- None for step 2a.
 
 ## How step 1 reads the rules (built 2026-12-01)
 - **Data**: `comp-prep routes` now also writes `data/routes/network.json` (climb areas with
