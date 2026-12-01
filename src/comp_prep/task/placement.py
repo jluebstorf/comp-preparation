@@ -27,6 +27,7 @@ GAP_PT = 4.0
 LEADER_GAP_PT = 6.0  # a box farther than this from its point gets a line to it
 LEADER_MAX_PT = 34.0  # about 12 mm on A5: farther spots only when nothing nearer is free
 ANCHOR_PT = 3.0  # half size of the space kept free around each labelled point
+FOREIGN_PT = 9.0  # no label this close to another height's point (it would read as its own)
 FRAME_PAD = 0.35  # a label's frame reaches this many font sizes beyond its text
 LEADER_STYLE = {"arrowstyle": "-", "lw": 0.7, "color": "black", "linestyle": (0, (1.5, 1.2)),
                 "shrinkA": 0, "shrinkB": 0}  # fmt: skip
@@ -110,6 +111,11 @@ def _segment_hits_box(a: Point, b: Point, box: Bbox) -> bool:
     return t1 - t0 > 1e-9
 
 
+def _box_distance(box: Bbox, p: Point) -> float:
+    q = _nearest_on_box(box, p)
+    return math.hypot(q[0] - p[0], q[1] - p[1])
+
+
 def _segments_cross(a: Point, b: Point, c: Point, d: Point) -> bool:
     def side(p: Point, q: Point, r: Point) -> float:
         return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
@@ -127,9 +133,12 @@ def place_labels(ax: Axes, labels: list[Label]) -> list[Placed]:
     to_px = fig.dpi / 72.0
     keep = ANCHOR_PT * to_px
     anchors: list[Bbox] = []
+    centres: list[Point] = []
     for label in labels:  # keep every labelled point itself uncovered
         px, py = ax.transData.transform((label.x, label.y))
         anchors.append(Bbox.from_extents(px - keep, py - keep, px + keep, py + keep))
+        centres.append((float(px), float(py)))
+    ringed = [k for k, label in enumerate(labels) if label.ring]  # heights and warnings
     boxes: list[Bbox] = []
     lines: list[tuple[Point, Point]] = []
     placed: list[Placed] = []
@@ -147,6 +156,7 @@ def place_labels(ax: Axes, labels: list[Label]) -> list[Placed]:
         size = Bbox.from_extents(text.x0 - pad, text.y0 - pad, text.x1 + pad, text.y1 + pad)
         half_w, half_h = size.width / 2 / to_px, size.height / 2 / to_px
         others = [a for k, a in enumerate(anchors) if k != j]
+        foreign = [centres[k] for k in ringed if k != j and centres[k] != anchor]
         best: tuple[tuple[bool, float, int, bool, float], tuple[float, float], Bbox,
                     tuple[Point, Point] | None] | None = None  # fmt: skip
         for dx, dy in _candidates(half_w, half_h):
@@ -156,6 +166,11 @@ def place_labels(ax: Axes, labels: list[Label]) -> list[Placed]:
             gap = _gap((dx, dy), half_w, half_h)
             line = (anchor, _nearest_on_box(box, anchor)) if gap > LEADER_GAP_PT else None
             covered = sum(_overlap(box, t) for t in boxes + others)
+            own_gap = _box_distance(box, anchor)
+            # a box nearer another height's point than its own (or touching it) reads as the
+            # wrong height: as bad as covering a label (review 2026-12-01)
+            covered += sum(1.0 for f in foreign
+                           if _box_distance(box, f) < max(own_gap, FOREIGN_PT * to_px))  # fmt: skip
             crossings = sum(_segment_hits_box(a, b, box) for a, b in lines)
             if line is not None:
                 crossings += sum(_segment_hits_box(*line, t) for t in boxes)  # labels only

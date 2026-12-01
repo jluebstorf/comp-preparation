@@ -129,3 +129,23 @@ def test_segment_helpers() -> None:
     assert not _segment_hits_box((-5, 15), (15, 15), box)
     assert _segments_cross((0, 0), (10, 10), (0, 10), (10, 0))
     assert not _segments_cross((0, 0), (10, 0), (0, 5), (10, 5))
+
+
+def test_no_label_sits_nearer_another_heights_point_than_its_own() -> None:
+    from comp_prep.task.placement import FOREIGN_PT, _box_distance
+
+    ax = _axes()
+    labels = [Label(2 + 0.45 * i, 2 + 0.35 * i, f"{2000 + 10 * i} m", 0, {"fontsize": 8, **BOX},
+                    ring=True) for i in range(14)]  # fmt: skip
+    labels += [Label(2.2 + 0.45 * i, 2 + 0.35 * i, "PNR", 4, {"fontsize": 6}) for i in range(6)]
+    placed = place_labels(ax, labels)
+    to_px = ax.figure.dpi / 72
+    points = [(lab, tuple(ax.transData.transform((lab.x, lab.y)))) for lab in labels if lab.ring]
+    for p in placed:
+        own = tuple(ax.transData.transform((p.label.x, p.label.y)))
+        own_gap = _box_distance(p.box, own)
+        for lab, point in points:
+            if lab is p.label or point == own:
+                continue
+            assert _box_distance(p.box, point) >= max(own_gap, FOREIGN_PT * to_px) - 1e-6
+    plt.close("all")

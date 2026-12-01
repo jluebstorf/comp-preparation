@@ -223,7 +223,9 @@ comes from the spec 004 engine exactly as in step 1.
   on a ring at a height's or warning's point; no line crosses a label or another line while a
   free spot exists; spots farther than about 12 mm are used only when nothing nearer is free;
   the two heights of one box read "1st ... / 2nd ..."; points of no return at one spot share
-  one label ("PNR x2"); the header says "AAT planned ..." and "route ... km".
+  one label ("PNR x2"); the header says "AAT planned ..." and "route ... km". No label sits
+  nearer another height's point than its own (at least 9 pt from it), so a height cannot be
+  read as another climb area's.
 
 ## Open questions (for the PO)
 - None for step 1.
