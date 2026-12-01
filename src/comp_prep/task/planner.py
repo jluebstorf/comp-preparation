@@ -20,9 +20,9 @@ node plus how many turnpoints have been reached. Legs:
 - *most flown by fast pilots*: a route's cost is lowered by up to ``popularity_bonus`` for its
   share of fast flights (most used = cheapest); safety is ignored, so an unsafe route can win
   (PO, 2026-12-01: show it, labelled);
-- *safest*: UNSAFE legs cost ``unsafe_factor`` more, CAUTION legs ``caution_factor`` more; legs
-  without route data are labelled only once computed, so the search repeats until its option
-  has no newly found UNSAFE leg;
+- *safest*: UNSAFE legs cost ``unsafe_factor`` more, CAUTION legs ``caution_factor`` more; every
+  leg the search looks at is labelled from its commit height (the point of no return is worked
+  out only for the legs shown);
 - *alternative*: as the first, with the first option's legs ``alternative_factor`` dearer.
 Options whose paths overlap by more than ``same_share`` count as one. At most three are shown.
 
@@ -90,7 +90,6 @@ class PlanSettings:
     few_fields_km: float = 20.0
     near_fields_km: float = 3.0
     max_options: int = 3
-    safest_rounds: int = 25
 
 
 @dataclass(frozen=True)
@@ -116,8 +115,8 @@ class Leg:
     via: str = ""  # turn legs: the turnpoint flown to on the way
 
     @property
-    def key(self) -> tuple[str, str, tuple[Point, ...]]:
-        return (self.start.name, self.end.name, self.path)
+    def key(self) -> tuple[str, str, str, tuple[Point, ...]]:
+        return (self.start.name, self.end.name, self.route.name if self.route else "", self.path)
 
     @property
     def length_m(self) -> float:
@@ -209,7 +208,8 @@ class Planner:
         self.areas = {
             name: Node("area", name, a.lat_deg, a.lon_deg) for name, a in network.areas.items()
         }
-        self._results: dict[tuple[str, str, tuple[Point, ...]], LegResult] = {}
+        self._results: dict[tuple[str, str, str, tuple[Point, ...]], LegResult] = {}
+        self._labels: dict[tuple[str, str, str, tuple[Point, ...]], str] = {}
         self._max_fast = max((r.fast_flights for r in network.routes), default=1) or 1
 
     # --- legs -----------------------------------------------------------------------------
@@ -283,6 +283,23 @@ class Planner:
         found = LegResult(leg, heights, label, reasons)
         self._results[leg.key] = found
         return found
+
+    def label(self, leg: Leg) -> str:
+        """The leg's label from its commit height alone (no point of no return: fast)."""
+        cached = self._labels.get(leg.key)
+        if cached is None:
+            full = self._results.get(leg.key)
+            if full is not None:
+                cached = full.label
+            else:
+                heights = route_heights(
+                    leg.path, self.fields, ratio=self.ratio, terrain=self.terrain,
+                    settings=self.safety, near_m=self.settings.near_fields_km * 1000,
+                    with_return=False,
+                )  # fmt: skip
+                cached = self._label(leg, heights)[0]
+            self._labels[leg.key] = cached
+        return cached
 
     def _label(self, leg: Leg, heights: RouteHeights) -> tuple[str, tuple[str, ...]]:
         unsafe: list[str] = []
@@ -371,29 +388,14 @@ class Planner:
 
         def safe_cost(leg: Leg) -> float:
             base = self._base_cost(leg)
-            known = self._results.get(leg.key)
-            if leg.route is not None and known is None:
-                known = self.result(leg)  # routes are few: label them all
-            if known is None:
-                return base * self.settings.caution_factor  # no route data: at least CAUTION
-            if known.label == UNSAFE:
+            label = self.label(leg)
+            if label == UNSAFE:
                 return base * self.settings.unsafe_factor
-            if known.label == CAUTION:
+            if label == CAUTION:
                 return base * self.settings.caution_factor
             return base
 
-        safest: list[Leg] | None = None
-        for _ in range(self.settings.safest_rounds):
-            safest = self.search(safe_cost)
-            if safest is None:
-                break
-            new_unsafe = False
-            for leg in safest:
-                was_known = leg.key in self._results
-                if self.result(leg).label == UNSAFE and not was_known:
-                    new_unsafe = True
-            if not new_unsafe:
-                break
+        safest = self.search(safe_cost)
         if safest is not None:
             found.append(self._option(SAFEST, safest))
         used = {leg.key for leg in fast}

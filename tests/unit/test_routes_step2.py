@@ -666,3 +666,14 @@ def test_lines_ending_at_one_spot_from_clearly_different_directions_keep_their_o
 
     assert len(_arrows([v, arriving_from(0.0, 2)], True)) == 2  # from the north: 90° off
     assert len(_arrows([v, arriving_from(250.0, 3)], True)) == 1  # 20° off the same way
+
+
+def test_commit_height_without_the_return_part_is_the_same_number() -> None:
+    path = [S, _east(20_000)]
+    fields = [_field("START", S), _field("END", _east(20_000))]
+    full = _heights(path, fields)
+    quick = route_heights(path, fields, ratio=RATIO, terrain=Ground(),  # type: ignore[arg-type]
+                          settings=SAFETY, near_m=3000.0, with_return=False)  # fmt: skip
+    assert quick.commit_m_msl == full.commit_m_msl
+    assert quick.commit_field == full.commit_field
+    assert quick.start_field is None and quick.pnr_point is None and not quick.pnr_whole_way

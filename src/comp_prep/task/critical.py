@@ -25,6 +25,7 @@ class CriticalPoint:
     height_m_msl: float | None  # the safety number (rounded up), if any
     note: str  # field it is based on, fast pilots' height, data behind it
     label: str  # OK / CAUTION / UNSAFE of the leg it belongs to
+    target: str = ""  # commit / final glide / no field: where the leg goes
 
     @property
     def height_text(self) -> str:
@@ -43,7 +44,7 @@ def _action(final: bool, via: str, target: str) -> str:
     return f"leave for {target}"
 
 
-def critical_points(option: Option) -> list[CriticalPoint]:
+def critical_points(option: Option, few_fields_km: float = 20.0) -> list[CriticalPoint]:
     points: list[CriticalPoint] = []
     along = 0.0
     for result in option.legs:
@@ -59,7 +60,7 @@ def critical_points(option: Option) -> list[CriticalPoint]:
             points.append(CriticalPoint(
                 NO_FIELD, along, *leg.start.point, start_name,
                 f"to {target}: NO usable field reachable", None,
-                f"{h.no_field_reason}; {source}", result.label,
+                f"{h.no_field_reason}; {source}", result.label, target,
             ))  # fmt: skip
         else:
             field = h.commit_field
@@ -75,6 +76,7 @@ def critical_points(option: Option) -> list[CriticalPoint]:
                 FINAL if leg.final else COMMIT, along, *leg.start.point, start_name,
                 f"{_action(leg.final, leg.via, target)}: at least",
                 h.commit_m_msl, "; ".join(p for p in parts if p), result.label,
+                target,
             ))  # fmt: skip
             if not h.pnr_whole_way and h.pnr_point is not None and h.pnr_along_m is not None:
                 back = h.start_field.name if h.start_field else "the start field"
@@ -98,8 +100,8 @@ def critical_points(option: Option) -> list[CriticalPoint]:
         points.append(CriticalPoint(
             FEW_FIELDS, stretch.from_km, lat, lon,
             f"km {stretch.from_km:.0f}-{stretch.to_km:.0f}",
-            "few fields: nearest usable field more than 20 km away", None,
-            f"up to {stretch.nearest_km:.0f} km to the nearest usable field", "",
+            f"few fields: nearest usable field more than {few_fields_km:g} km away", None,
+            f"up to {stretch.nearest_km:.0f} km to the nearest usable field (straight line)", "",
         ))  # fmt: skip
     points.sort(key=lambda p: p.along_km)
     return points

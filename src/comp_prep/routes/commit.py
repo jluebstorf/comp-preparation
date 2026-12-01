@@ -107,7 +107,11 @@ def route_heights(
     terrain: Terrain,
     settings: SafetySettings,
     near_m: float,
+    with_return: bool = True,
 ) -> RouteHeights:
+    """``with_return=False`` skips the point of no return and the start field (slow; spec 006
+    labels a leg from its commit height alone and works the rest out only for the legs shown):
+    then ``start_field``, ``pnr_along_m`` and ``pnr_point`` are None."""
     planned = [f for f in fields if not f.emergency_only]
     end = path[-1]
     length = sum(distance_m(*a, *b) for a, b in itertools.pairwise(path))
@@ -146,6 +150,20 @@ def route_heights(
             reason = FIELD_TOO_HIGH.format(m=settings.highest_start_m)
         return RouteHeights(None, None, None, "", reason, None, None, None, False, along, unknown)
     height, limited_by, field = best
+    if not with_return:
+        return RouteHeights(
+            commit_m_msl=round_up_10(height),
+            commit_field=field,
+            field_from_end_m=distance_m(*end, field.lat_deg, field.lon_deg),
+            limited_by=limited_by,
+            no_field_reason="",
+            start_field=None,
+            pnr_along_m=None,
+            pnr_point=None,
+            pnr_whole_way=False,
+            fields_along=along,
+            terrain_unknown=unknown,
+        )
     start = best_reach(*path[0], planned, ratio=ratio, terrain=terrain, settings=settings)
     pnr_along, pnr_point, whole = _point_of_no_return(
         path, height, start.field if start else None, ratio=ratio, terrain=terrain,

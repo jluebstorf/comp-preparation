@@ -5,6 +5,17 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions: [Sem
 
 ## [Unreleased]
 
+### Added
+- `comp-prep task <file>` (spec 006, step 1, racing tasks): from the day's task file (SeeYou
+  `.cup` with a task, or XCSoar `.tsk`) the tool joins the known routes into up to three ways
+  around the task - most flown by fast pilots, safest, alternative - and labels each OK,
+  CAUTION or UNSAFE with the reasons (UNSAFE: no reachable checked field, a trap, or a commit
+  height only 1 climb in 10 reaches). It writes one PDF for the A5 kneeboard and the phone: per
+  option a map page with the commit heights written on it and pages with every critical point
+  (commit heights, points of no return, traps, stretches with few fields, final glide). Parts
+  with no route data get a computed height, marked as such (ADR-0013). AAT comes in step 2.
+- `comp-prep routes` also writes `data/routes/network.json` for `comp-prep task`.
+
 ### Changed
 - Routes map in Google Earth: one label per climb area lists every route from there with its
   own commit height (e.g. "T5 → T2 2720 m · T4 3010 m · T9 3000 m") instead of one label per

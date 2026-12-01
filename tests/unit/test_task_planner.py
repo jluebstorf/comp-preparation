@@ -442,3 +442,13 @@ def test_plan_settings_defaults_match_the_spec() -> None:
     assert settings.max_options == 3
     assert dataclasses.replace(settings, max_options=1).max_options == 1
     assert distance_m(*_east(0), *_east(30)) == pytest.approx(30_000, rel=1e-3)
+
+
+def test_quick_label_matches_the_full_label_and_is_cached() -> None:
+    planner = _planner(_task(_east(60)), _line_network(), FIELDS)
+    trap = _leg(_route("R1", A, B, reasons=("3 of 10 pilots landed out",)))
+    gap = _leg(None, A, C)
+    assert planner.label(trap) == UNSAFE
+    assert planner.label(gap) == planner.result(gap).label == CAUTION
+    full_first = _leg(_route("R9", A, B))
+    assert planner.result(full_first).label == planner.label(full_first) == OK
